@@ -1,0 +1,16 @@
+[package]
+name = "takyonic-index"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+takyonic-core = { path = "../takyonic-core" }
+takyonic-storage = { path = "../takyonic-storage" }
+
+[features]
+default = []
+simd = []
+
+[lints]
+workspace = true

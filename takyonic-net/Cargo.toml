@@ -1,0 +1,23 @@
+[package]
+name = "takyonic-net"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+takyonic-query = { path = "../takyonic-query" }
+
+[dev-dependencies]
+takyonic-core = { path = "../takyonic-core" }
+takyonic-query = { path = "../takyonic-query" }
+
+[features]
+default = []
+simd = ["takyonic-query/simd"]
+
+[[bin]]
+name = "takyonic"
+path = "src/main.rs"
+
+[lints]
+workspace = true

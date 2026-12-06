@@ -1,0 +1,11 @@
+[package]
+name = "takyonic-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+takyonic-core = { path = "../takyonic-core" }
+
+[lints]
+workspace = true

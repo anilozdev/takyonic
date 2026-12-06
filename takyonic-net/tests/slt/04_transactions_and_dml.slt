@@ -1,0 +1,158 @@
+# Wave 1: explicit transactions, DML, UPSERT, RETURNING, TRUNCATE and DDL guards.
+
+statement ok
+CREATE TABLE items FLEXIBLE (id STRING, name STRING, qty INT)
+
+statement ok
+INSERT INTO items (id, name, qty) VALUES ('a', 'apple', 10), ('b', 'banana', 20)
+
+query I rowsort
+SELECT qty FROM items WHERE id = 'a'
+----
+10
+
+statement ok
+BEGIN TRANSACTION
+
+query I rowsort
+SELECT qty FROM items
+----
+10
+20
+
+statement ok
+UPDATE items SET qty = 99 WHERE id = 'a'
+
+query I rowsort
+SELECT qty FROM items
+----
+20
+99
+
+statement ok
+COMMIT TRANSACTION
+
+query I rowsort
+SELECT qty FROM items WHERE id = 'a'
+----
+99
+
+statement ok
+START TRANSACTION
+
+statement ok
+DELETE FROM items WHERE id = 'b'
+
+query I rowsort
+SELECT COUNT(*) FROM items
+----
+1
+
+statement ok
+ROLLBACK TRANSACTION
+
+query I rowsort
+SELECT COUNT(*) FROM items
+----
+2
+
+statement ok
+BEGIN
+
+statement error
+SELECT 1 / 0
+
+statement ok
+ROLLBACK
+
+query I rowsort
+SELECT COUNT(*) FROM items
+----
+2
+
+query T rowsort
+INSERT INTO items (id, name, qty) VALUES ('c', 'cherry', 30) RETURNING name
+----
+cherry
+
+query T rowsort
+INSERT INTO items (id, name, qty) VALUES ('a', 'apple', 7) ON CONFLICT (id) DO NOTHING RETURNING name
+----
+
+query I rowsort
+INSERT INTO items (id, name, qty) VALUES ('a', 'apple', 5) ON CONFLICT (id) DO UPDATE SET qty = EXCLUDED.qty RETURNING qty
+----
+5
+
+statement ok
+TRUNCATE TABLE items
+
+query I rowsort
+SELECT COUNT(*) FROM items
+----
+0
+
+statement ok
+CREATE TABLE IF NOT EXISTS items FLEXIBLE (id STRING)
+
+statement ok
+CREATE INDEX IF NOT EXISTS ix_items ON items (id)
+
+statement ok
+CREATE INDEX IF NOT EXISTS ix_items ON items (id)
+
+statement ok
+DROP INDEX IF EXISTS ix_items
+
+statement ok
+DROP INDEX IF EXISTS ix_missing
+
+statement ok
+DROP TABLE IF EXISTS missing_table
+
+statement ok
+TRUNCATE items
+
+query T
+SHOW transaction_isolation
+----
+repeatable read
+
+statement ok
+BEGIN ISOLATION LEVEL SERIALIZABLE READ ONLY
+
+query T
+SHOW transaction_isolation
+----
+serializable
+
+statement error
+INSERT INTO items (id, name, qty) VALUES ('z', 'Zed', 1)
+
+statement ok
+ROLLBACK
+
+statement ok
+SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY
+
+query T
+SHOW default_transaction_isolation
+----
+read committed
+
+statement ok
+BEGIN TRANSACTION READ WRITE
+
+query T
+SHOW transaction_isolation
+----
+read committed
+
+statement ok
+SET TRANSACTION READ ONLY
+
+statement error
+UPDATE items SET qty = 1 WHERE id = 'a'
+
+statement ok
+ROLLBACK

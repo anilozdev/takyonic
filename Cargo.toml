@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = [
+    "takyonic-core",
+    "takyonic-storage",
+    "takyonic-query",
+    "takyonic-index",
+    "takyonic-net",
+    "takyonic-bench",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.74"
+
+[workspace.lints.rust]
+# Every crate carries its own `#![forbid(unsafe_code)]`; `takyonic-index`
+# switches to `deny` plus a narrow module allow only under the opt-in `simd`
+# feature, so default builds remain fully safe Rust.
+unsafe_code = "warn"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unused_must_use = "warn"
+
+[workspace.lints.clippy]
+all = "warn"

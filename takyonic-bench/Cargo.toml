@@ -1,0 +1,23 @@
+[package]
+name = "takyonic-bench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+takyonic-core = { path = "../takyonic-core" }
+takyonic-storage = { path = "../takyonic-storage" }
+takyonic-index = { path = "../takyonic-index" }
+takyonic-query = { path = "../takyonic-query" }
+takyonic-net = { path = "../takyonic-net" }
+
+[features]
+default = []
+simd = ["takyonic-index/simd"]
+
+[[bin]]
+name = "takyonic-bench"
+path = "src/main.rs"
+
+[lints]
+workspace = true

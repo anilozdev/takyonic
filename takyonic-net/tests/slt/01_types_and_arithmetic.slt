@@ -1,0 +1,92 @@
+# Wave 1: integer, float, numeric, CAST, overflow and NULL semantics.
+
+query I
+SELECT 1 + 2
+----
+3
+
+query I
+SELECT 10 - 4
+----
+6
+
+query I
+SELECT 6 * 7
+----
+42
+
+query I
+SELECT 10 / 3
+----
+3
+
+query I
+SELECT 10 % 3
+----
+1
+
+query R
+SELECT 1.5 + 2.25
+----
+3.75
+
+query R
+SELECT 3::float8 / 2::float8
+----
+1.5
+
+query I
+SELECT 7::int8
+----
+7
+
+query T
+SELECT '42'::int4::text
+----
+42
+
+statement error
+SELECT 9223372036854775807::int8 + 1::int8
+
+statement error
+SELECT 1 / 0
+
+query I
+SELECT 1 + NULL
+----
+NULL
+
+query B
+SELECT NULL = NULL
+----
+NULL
+
+query I
+SELECT ABS(-5)
+----
+5
+
+query R
+SELECT ABS(-2.5)
+----
+2.5
+
+query R
+SELECT ROUND(2.5)
+----
+3
+
+query R
+SELECT ROUND(2.34, 1)
+----
+2.3
+
+query R
+SELECT FLOOR(2.9)
+----
+2
+
+query R
+SELECT CEIL(2.1)
+----
+3

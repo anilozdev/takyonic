@@ -1,0 +1,121 @@
+# Wave 2: ALTER TABLE schema evolution and ORDER BY ordinals / NULL placement.
+
+statement ok
+CREATE TABLE ord (id STRING, v INT)
+
+statement ok
+INSERT INTO ord (id, v) VALUES ('a', 3), ('b', NULL), ('c', 1), ('d', 2)
+
+query T
+SELECT id FROM ord ORDER BY 1 DESC
+----
+d
+c
+b
+a
+
+query T
+SELECT id, v FROM ord ORDER BY 2 ASC NULLS FIRST
+----
+b   NULL
+c   1
+d   2
+a   3
+
+query T
+SELECT id, v FROM ord ORDER BY 2 ASC NULLS LAST
+----
+c   1
+d   2
+a   3
+b   NULL
+
+query T
+SELECT id, v FROM ord ORDER BY 2 DESC
+----
+b   NULL
+a   3
+d   2
+c   1
+
+statement error
+SELECT id FROM ord ORDER BY 3
+
+statement ok
+CREATE TABLE ev FLEXIBLE (id STRING, v INT)
+
+statement ok
+INSERT INTO ev (id, v) VALUES ('a', 1), ('b', 2)
+
+statement ok
+ALTER TABLE ev ADD COLUMN note STRING DEFAULT 'none'
+
+query T rowsort
+SELECT note FROM ev
+----
+none
+none
+
+statement ok
+ALTER TABLE ev ADD COLUMN IF NOT EXISTS note STRING DEFAULT 'other'
+
+query T rowsort
+SELECT note FROM ev
+----
+none
+none
+
+statement ok
+ALTER TABLE ev RENAME COLUMN note TO label
+
+query T rowsort
+SELECT label FROM ev
+----
+none
+none
+
+statement error
+ALTER TABLE ev ADD COLUMN required INT NOT NULL
+
+statement ok
+ALTER TABLE ev ADD COLUMN required INT NOT NULL DEFAULT 0
+
+query I rowsort
+SELECT required FROM ev
+----
+0
+0
+
+statement ok
+CREATE UNIQUE INDEX ix_ev_v ON ev (v)
+
+statement error
+ALTER TABLE ev DROP COLUMN v
+
+statement ok
+DROP INDEX ix_ev_v
+
+statement ok
+ALTER TABLE ev DROP COLUMN label
+
+query T rowsort
+SELECT id FROM ev
+----
+a
+b
+
+statement ok
+ALTER TABLE ev RENAME TO ev2
+
+query T rowsort
+SELECT id FROM ev2
+----
+a
+b
+
+query T rowsort
+SELECT column_name FROM information_schema.columns WHERE table_name = 'ev2'
+----
+id
+required
+v

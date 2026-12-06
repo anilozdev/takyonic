@@ -1,0 +1,22 @@
+# Rust build outputs
+/target/
+**/*.rs.bk
+*.pdb
+
+# Takyonic runtime data and temporary files
+data/
+*.wal
+*.sst
+*.tksnap
+*.tmp
+
+# OS and editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Note: Cargo.lock is intentionally tracked. This workspace ships the
+# `takyonic` and `takyonic-bench` binaries, so the lockfile is part of the
+# reproducible release.

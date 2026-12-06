@@ -1,0 +1,117 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] - 2026-12-07
+
+First stable release of the Takyonic hybrid database engine: six pure-`std`
+crates (`takyonic-core`, `takyonic-storage`, `takyonic-index`, `takyonic-query`,
+`takyonic-net`, `takyonic-bench`) with zero third-party dependencies and
+`#![forbid(unsafe_code)]` on default builds.
+
+### Added — Storage & Durability (`takyonic-core`, `takyonic-storage`)
+
+- 12-byte aligned zero-copy record format: `RecordEncoder` / `RecordView` with
+  absolute field-offset tables, typed tags for `Null`, `Bool`, `Int64`,
+  `Float64`, `Decimal`, `String`, `Bytes`, `Timestamp`, `RecordId` and `Vector`,
+  lazy UTF-8 validation and canonical padding validation.
+- IEEE 802.3 CRC32 WAL (poly `0xEDB88320`) with segment headers, torn-tail
+  recovery, commit/abort frames and adaptive `GroupCommitConfig` batching with
+  `concurrency_streak` hysteresis (200 µs default window, `notify_one` on full
+  batch, yield-spin sub-millisecond path).
+- `TakyonKV` LSM engine: ART `MemTable`, leveled compaction, monotonic-timestamp
+  MVCC with Snapshot Isolation and first-committer-wins conflict detection,
+  prefix/range scans and pinned-snapshot low-water marks.
+- Resident CRC-protected SSTable block index with Zone-Map-first pruning by key
+  range and `min_ts..max_ts`; skipped blocks cause zero cache probes and zero
+  disk reads.
+- 16 MiB / 256-entry LRU `BlockCache` of decompressed blocks, keyed by
+  `(sstable_id, block_offset)`.
+- Pure-Rust `CompressionCodec::Lz4Fast` (8,192-slot hash table, 64 KiB window,
+  CRC-first decode, safe overlap expansion, automatic `None` fallback for
+  incompressible blocks) with persisted compression telemetry.
+- `TKSNAPV1` atomic `BACKUP [DATABASE] TO` / `RESTORE [DATABASE] FROM` via
+  `<path>.tmp.<pid>` + `sync_all` + `rename`, CRC32 validation before install,
+  metadata/FTS epoch bumps and CLI `--backup` / `--restore` flags.
+- `ALTER TABLE` schema evolution (`ADD COLUMN [IF NOT EXISTS] ... [DEFAULT]`,
+  `DROP COLUMN [IF EXISTS]`, `RENAME COLUMN`, `RENAME TO`) with lazy defaults in
+  `_sys/catalog/default/` for historical rows and in-transaction field-name
+  rewriting for rename/drop.
+
+### Added — Multi-Model Indexing (`takyonic-index`)
+
+- Sort-preserving secondary and composite `UNIQUE` indexes with `IndexOnlyScan`
+  plans served from index tuple bytes plus the encoded `RecordId`.
+- Bidirectional graph edge indexes (`edge_out:` / `edge_in:`) with deduplicated
+  multi-hop `RELATE` traversal and adjacency-key peer decoding.
+- Native BM25 full-text index (k1 = 1.2, b = 0.75), epoch + MVCC-watermark
+  `FtsPostingCache` with upper-bound top-k pruning and incremental maintenance.
+- Layered HNSW vector index (L2 / Cosine / InnerProduct) with scalar
+  pre-filtering during traversal and persisted neighbor lists.
+- Opt-in runtime-dispatched SIMD distance kernels (`avx512f` → `avx2+fma` →
+  `neon` → safe scalar), isolated in one internal module with narrow allows and
+  `// SAFETY:` documentation; default builds remain `#![forbid(unsafe_code)]`.
+
+### Added — Query Engine & Vectorized Analytics (`takyonic-query`)
+
+- Arena-allocated Pratt parser with `MAX_PARSE_DEPTH = 64`, cost-based optimizer
+  with HyperLogLog cardinality and equi-depth histograms, and a 256-register
+  bytecode VM.
+- 128-row vectorized columnar execution (`VectorBatch`, typed `ColumnVec`, NULL
+  bitmaps, `SelectionVector`), `VectorTimeBucketAgg` and `VectorWindowEval`
+  with shared-sort `WindowSignature`.
+- Relational SQL: chained `INNER JOIN` / `LEFT [OUTER] JOIN` with aliases and
+  qualified columns, `WITH` CTEs, `SELECT DISTINCT`, `COUNT`/`SUM`/`AVG(DISTINCT
+  ...)`, `ORDER BY` ordinals with `NULLS FIRST|LAST`, `UNION`/`INTERSECT`/
+  `EXCEPT [ALL]`, scalar / `IN` / `NOT IN` / `EXISTS` / derived `FROM`/`JOIN`
+  subqueries, and `QueryError::Semantic` for ambiguous unqualified columns.
+- `INSERT ... ON CONFLICT (...) DO NOTHING | DO UPDATE SET ... [WHERE ...]` with
+  `EXCLUDED.*` and `RETURNING` for INSERT/UPDATE/DELETE.
+- Core SQL expressions: `CASE`, `COALESCE`, `NULLIF`, `[NOT] BETWEEN`, `[NOT]
+  IN`, `[NOT] LIKE`/`ILIKE ... ESCAPE`, `IS [NOT] NULL`, `||`, scalar math/string
+  functions, chained `::type` casts and full SQL three-valued `NULL` logic.
+- Virtual `pg_catalog` and `information_schema` relations synthesized from the
+  live catalog (never persisted as duplicate rows).
+
+### Added — Networking, Consensus & Compatibility (`takyonic-net`)
+
+- Embedded `Takyonic` handle with `execute`, `execute_params`, `query`,
+  `transaction`, `backup_to` / `restore_from` and vectorization toggle.
+- Framed `TKYN` binary TCP protocol (handshake/query/execute/result/error) with
+  `MAX_PAYLOAD` caps and bounded result-count decoding.
+- PostgreSQL v3 `pgwire` Simple & Extended Query: `Parse`/`Bind`/`Describe`/
+  `Execute`/`Sync`, parameter OIDs, NULLs, portals and `PortalSuspended`,
+  pipelined error recovery, `PostgreSQL 16.0 (Takyonic 1.0.0)` handshake and
+  `takyonic-1.0.0` ParameterStatus.
+- Explicit session transactions (`BEGIN`/`START TRANSACTION`/`COMMIT`/
+  `ROLLBACK`) with `ISOLATION LEVEL` and `READ ONLY|WRITE` modes, `I`/`T`/`E`
+  ReadyForQuery status, disconnect rollback, SQLSTATE `40001`
+  (`serialization_failure`) for MVCC write conflicts and `25006` for writes in a
+  read-only transaction.
+- Raft consensus (elections, replication, failover) with deterministic
+  simulated network and `InstallSnapshot` log compaction over TCP and in-memory
+  transports.
+- `takyonic` server/REPL CLI with `--data-dir`, `--listen`, `--pg-listen`,
+  `--exec`, `--backup`, `--restore`, `-V`/`--version` and `-h`/`--help`.
+
+### Added — Hardening, Verification & Benchmarks (`takyonic-bench`, test suites)
+
+- ~24,000 pure-`std` deterministic mutation cases across `RecordView`, storage
+  frames, TQL, `TKYN` and PostgreSQL frontend messages; structured errors for
+  malformed input and pre-allocation length caps.
+- Pure-`std` multi-client Hermitage suite verifying G0/G1/P1–P4 and
+  characterizing G2-item Snapshot Isolation, plus an 8-client transfer stress
+  test with retry-on-`40001` and exact balance conservation.
+- Pure-`std` `sqllogictest` harness with 10 `.slt` files: 522 assertions per
+  wire mode (1,044 Simple + Extended replays) plus 308 vectorized-vs-row parity
+  assertions over live `pgwire`.
+- `takyonic-bench`: five deterministic suites (`wal`, `mvcc`, `hnsw`, `fts-tql`,
+  `timeseries`) with `default / --features simd` release tables, JSON output
+  and `--quick` CI mode.
+- Full verification: `cargo check`, `cargo clippy --workspace --all-targets --
+  -D warnings` and `cargo test --workspace` (250 default / 251 `simd` tests)
+  pass in both configurations; `cargo tree --workspace` lists only the six
+  local crates with zero third-party dependencies.

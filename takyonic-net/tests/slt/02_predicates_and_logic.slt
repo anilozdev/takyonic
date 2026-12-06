@@ -1,0 +1,227 @@
+# Wave 1: SQL three-valued logic, predicates, CASE and scalar functions.
+
+query B
+SELECT TRUE AND FALSE
+----
+false
+
+query B
+SELECT TRUE OR FALSE
+----
+true
+
+query B
+SELECT NULL AND TRUE
+----
+NULL
+
+query B
+SELECT NULL OR TRUE
+----
+true
+
+query B
+SELECT NULL AND FALSE
+----
+false
+
+query B
+SELECT NOT NULL
+----
+NULL
+
+query B
+SELECT NOT FALSE
+----
+true
+
+query B
+SELECT NULL IS NULL
+----
+true
+
+query B
+SELECT 1 IS NOT NULL
+----
+true
+
+query B
+SELECT 5 BETWEEN 1 AND 10
+----
+true
+
+query B
+SELECT 5 NOT BETWEEN 1 AND 4
+----
+true
+
+query B
+SELECT NULL BETWEEN 1 AND 10
+----
+NULL
+
+query B
+SELECT 3 IN (1, 2, 3)
+----
+true
+
+query B
+SELECT 4 NOT IN (1, 2, 3)
+----
+true
+
+query B
+SELECT NULL IN (1, 2)
+----
+NULL
+
+query B
+SELECT 2 IN (1, NULL)
+----
+NULL
+
+query B
+SELECT 1 IN (1, NULL)
+----
+true
+
+query B
+SELECT 'hello' LIKE 'h%o'
+----
+true
+
+query B
+SELECT 'hello' LIKE 'h_llo'
+----
+true
+
+query B
+SELECT 'hello' NOT LIKE 'x%'
+----
+true
+
+query B
+SELECT 'ABC' ILIKE 'abc'
+----
+true
+
+query B
+SELECT 'a%c' LIKE 'a!%c' ESCAPE '!'
+----
+true
+
+query B
+SELECT NULL LIKE '%'
+----
+NULL
+
+query T
+SELECT CASE WHEN 1 = 1 THEN 'yes' ELSE 'no' END
+----
+yes
+
+query T
+SELECT CASE 2 WHEN 1 THEN 'one' WHEN 2 THEN 'two' ELSE 'other' END
+----
+two
+
+query T
+SELECT CASE WHEN 1 = 2 THEN 'one' ELSE 'other' END
+----
+other
+
+query T
+SELECT COALESCE(NULL, NULL, 'x')
+----
+x
+
+query I
+SELECT COALESCE(NULL, 7)
+----
+7
+
+query I
+SELECT NULLIF(3, 3)
+----
+NULL
+
+query I
+SELECT NULLIF(3, 4)
+----
+3
+
+query T
+SELECT 'a' || 'b'
+----
+ab
+
+query T
+SELECT NULL || 'x'
+----
+NULL
+
+query T
+SELECT LOWER('ABC')
+----
+abc
+
+query T
+SELECT UPPER('abc')
+----
+ABC
+
+query I
+SELECT LENGTH('hello')
+----
+5
+
+query I
+SELECT CHAR_LENGTH('hello')
+----
+5
+
+query T
+SELECT TRIM('  x  ')
+----
+x
+
+query T
+SELECT SUBSTRING('abcdef', 2, 3)
+----
+bcd
+
+statement ok
+CREATE TABLE t FLEXIBLE (id STRING, v INT, name STRING)
+
+statement ok
+INSERT INTO t (id, v, name) VALUES ('a', 5, 'Alice'), ('b', 15, 'bob'), ('c', 25, 'Carol')
+
+query T rowsort
+SELECT name FROM t WHERE v BETWEEN 10 AND 20
+----
+bob
+
+query T rowsort
+SELECT id FROM t WHERE v IN (5, 25)
+----
+a
+c
+
+query T rowsort
+SELECT id FROM t WHERE name ILIKE 'a%'
+----
+a
+
+query T rowsort
+SELECT CASE WHEN v >= 20 THEN 'high' WHEN v >= 10 THEN 'mid' ELSE 'low' END FROM t
+----
+high
+low
+mid
+
+query I rowsort
+SELECT COALESCE(NULL, v) FROM t
+----
+5
+15
+25

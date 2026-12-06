@@ -1,0 +1,526 @@
+# Wave 4: random expressions and boundary values.
+query B
+SELECT TRUE AND TRUE
+----
+true
+
+query B
+SELECT TRUE OR TRUE
+----
+true
+
+query B
+SELECT TRUE AND FALSE
+----
+false
+
+query B
+SELECT TRUE OR FALSE
+----
+true
+
+query B
+SELECT TRUE AND NULL
+----
+NULL
+
+query B
+SELECT TRUE OR NULL
+----
+true
+
+query B
+SELECT FALSE AND TRUE
+----
+false
+
+query B
+SELECT FALSE OR TRUE
+----
+true
+
+query B
+SELECT FALSE AND FALSE
+----
+false
+
+query B
+SELECT FALSE OR FALSE
+----
+false
+
+query B
+SELECT FALSE AND NULL
+----
+false
+
+query B
+SELECT FALSE OR NULL
+----
+NULL
+
+query B
+SELECT NULL AND TRUE
+----
+NULL
+
+query B
+SELECT NULL OR TRUE
+----
+true
+
+query B
+SELECT NULL AND FALSE
+----
+false
+
+query B
+SELECT NULL OR FALSE
+----
+NULL
+
+query B
+SELECT NULL AND NULL
+----
+NULL
+
+query B
+SELECT NULL OR NULL
+----
+NULL
+
+query B
+SELECT NOT TRUE
+----
+false
+
+query B
+SELECT NOT FALSE
+----
+true
+
+query B
+SELECT NOT NULL
+----
+NULL
+
+query I
+SELECT 1 + 2 * 3
+----
+7
+
+query I
+SELECT (1 + 2) * 3
+----
+9
+
+query I
+SELECT 10 - 3 - 2
+----
+5
+
+query I
+SELECT 100 / 5 / 2
+----
+10
+
+query I
+SELECT 17 % 5
+----
+2
+
+query I
+SELECT -5 + 8
+----
+3
+
+query I
+SELECT CASE WHEN TRUE THEN CASE WHEN FALSE THEN 1 ELSE 2 END ELSE 3 END
+----
+2
+
+query T
+SELECT CASE 2 WHEN 1 THEN 'one' WHEN 2 THEN 'two' ELSE 'other' END
+----
+two
+
+query I
+SELECT CASE WHEN NULL THEN 1 ELSE 9 END
+----
+9
+
+query I
+SELECT COALESCE(NULL, NULL, 5)
+----
+5
+
+query I
+SELECT COALESCE(NULL, 7, 9)
+----
+7
+
+query I
+SELECT NULLIF(3, 3)
+----
+NULL
+
+query I
+SELECT NULLIF(3, 4)
+----
+3
+
+query B
+SELECT 5 BETWEEN 1 AND 10
+----
+true
+
+query B
+SELECT 5 NOT BETWEEN 6 AND 10
+----
+true
+
+query B
+SELECT NULL BETWEEN 1 AND 2
+----
+NULL
+
+query B
+SELECT 11 BETWEEN 1 AND 10
+----
+false
+
+query B
+SELECT 2 IN (1, 2, 3)
+----
+true
+
+query B
+SELECT 4 NOT IN (1, 2, 3)
+----
+true
+
+query B
+SELECT NULL IN (1, 2)
+----
+NULL
+
+query B
+SELECT 2 IN (1, NULL)
+----
+NULL
+
+query B
+SELECT 'abcd' LIKE 'a%d'
+----
+true
+
+query B
+SELECT 'abc' NOT LIKE 'x%'
+----
+true
+
+query B
+SELECT 'AbC' ILIKE 'abc'
+----
+true
+
+query B
+SELECT 'a_c' LIKE 'a!_c' ESCAPE '!'
+----
+true
+
+query B
+SELECT 'a%c' LIKE 'a!%c' ESCAPE '!'
+----
+true
+
+query T
+SELECT 'a' || 'b' || 'c'
+----
+abc
+
+query T
+SELECT NULL || 'x'
+----
+NULL
+
+query I
+SELECT ABS(-7)
+----
+7
+
+query I
+SELECT ABS(0)
+----
+0
+
+query R
+SELECT ROUND(2.34, 1)
+----
+2.3
+
+query R
+SELECT ROUND(2.5)
+----
+3
+
+query R
+SELECT FLOOR(2.9)
+----
+2
+
+query R
+SELECT CEIL(2.1)
+----
+3
+
+query T
+SELECT LOWER('Hello')
+----
+hello
+
+query T
+SELECT UPPER('Hello')
+----
+HELLO
+
+query I
+SELECT LENGTH('hello')
+----
+5
+
+query I
+SELECT CHAR_LENGTH('abcd')
+----
+4
+
+query T
+SELECT TRIM('  x  ')
+----
+x
+
+query T
+SELECT SUBSTRING('abcdef', 2, 3)
+----
+bcd
+
+query T
+SELECT SUBSTRING('abcdef', 4)
+----
+def
+
+query I
+SELECT 1 + NULL
+----
+NULL
+
+query I
+SELECT NULL * 2
+----
+NULL
+
+query B
+SELECT NULL = NULL
+----
+NULL
+
+query B
+SELECT TRUE AND 1 = 1
+----
+true
+
+query I
+SELECT '7'::int8
+----
+7
+
+query I
+SELECT '7'::int4
+----
+7
+
+query R
+SELECT 7::float8
+----
+7
+
+query T
+SELECT 7::text
+----
+7
+
+query T
+SELECT '42'::int4::text
+----
+42
+
+query R
+SELECT '3.5'::float8
+----
+3.5
+
+query R
+SELECT 3::int8::float8
+----
+3
+
+query T
+SELECT TRUE::text
+----
+true
+
+query B
+SELECT 'true'::bool
+----
+true
+
+query I
+SELECT 1::int8 + 2::int8
+----
+3
+
+query I
+SELECT '5'::int8 * '2'::int8
+----
+10
+
+query T
+SELECT 'abc'::text::text
+----
+abc
+
+query I
+SELECT 9223372036854775807
+----
+9223372036854775807
+
+query I
+SELECT -9223372036854775808
+----
+-9223372036854775808
+
+query R
+SELECT 0.0000000001
+----
+0.0000000001
+
+query R
+SELECT 123456789.123
+----
+123456789.123
+
+query R
+SELECT -0.0
+----
+-0
+
+query I
+SELECT 1000000000000
+----
+1000000000000
+
+query I
+SELECT 1 - 2
+----
+-1
+
+query I
+SELECT 0 - 0
+----
+0
+
+statement ok
+CREATE TABLE empty_t (id STRING, v INT)
+
+query I
+SELECT COUNT(*) FROM empty_t
+----
+0
+
+query R
+SELECT SUM(v) FROM empty_t
+----
+NULL
+
+query R
+SELECT AVG(v) FROM empty_t
+----
+NULL
+
+query I
+SELECT MIN(v) FROM empty_t
+----
+NULL
+
+query I
+SELECT MAX(v) FROM empty_t
+----
+NULL
+
+query I
+SELECT COUNT(v) FROM empty_t
+----
+0
+
+statement error
+SELECT 1 / 0
+
+statement error
+SELECT 9223372036854775807::int8 + 1::int8
+
+statement error
+SELECT -9223372036854775808::int8 - 1::int8
+
+statement error
+SELECT 'abc'::int8
+
+query B
+SELECT 1=1
+----
+true
+
+query B
+SELECT 1<>2
+----
+true
+
+query B
+SELECT 2>=2
+----
+true
+
+query B
+SELECT 3<2
+----
+false
+
+query B
+SELECT NULL IS NULL
+----
+true
+
+query B
+SELECT 1 IS NOT NULL
+----
+true
+
+query I
+SELECT ABS(-1)+ABS(-2)
+----
+3
+
+query I
+SELECT COALESCE(1,2)+3
+----
+4
+
+query I
+SELECT NULLIF(5,5)+1
+----
+NULL
+
+query I
+SELECT LENGTH(UPPER('abc'))
+----
+3
+

@@ -1,0 +1,133 @@
+# Wave 2: subqueries, DISTINCT aggregates and SQL set operations.
+
+statement ok
+CREATE TABLE emp FLEXIBLE (id STRING, name STRING, dept STRING, salary INT, mgr STRING)
+
+statement ok
+INSERT INTO emp (id, name, dept, salary) VALUES ('e1', 'Alice', 'eng', 100)
+
+statement ok
+INSERT INTO emp (id, name, dept, salary, mgr) VALUES ('e2', 'Bob', 'eng', 80, 'e1'), ('e3', 'Carol', 'sales', 90, 'e1'), ('e4', 'Dave', 'sales', 70, 'e3'), ('e5', 'Eve', 'eng', 100, 'e1')
+
+query I
+SELECT (SELECT MAX(salary) FROM emp)
+----
+100
+
+query I
+SELECT (SELECT salary FROM emp WHERE id = 'missing')
+----
+NULL
+
+statement error
+SELECT (SELECT salary FROM emp)
+
+query T rowsort
+SELECT name FROM emp WHERE id IN (SELECT id FROM emp WHERE dept = 'eng')
+----
+Alice
+Bob
+Eve
+
+query T rowsort
+SELECT name FROM emp WHERE name NOT IN (SELECT name FROM emp WHERE dept = 'eng')
+----
+Carol
+Dave
+
+query T rowsort
+SELECT name FROM emp WHERE id NOT IN (SELECT mgr FROM emp)
+----
+
+query T rowsort
+SELECT e.name FROM emp e WHERE EXISTS (SELECT 1 FROM emp WHERE emp.id = e.mgr)
+----
+Bob
+Carol
+Dave
+Eve
+
+query T rowsort
+SELECT e.name FROM emp e WHERE NOT EXISTS (SELECT 1 FROM emp WHERE emp.id = e.mgr)
+----
+Alice
+
+query T rowsort
+SELECT d.name FROM (SELECT name FROM emp WHERE dept = 'sales') d
+----
+Carol
+Dave
+
+query T rowsort
+SELECT e.name, s.total FROM emp e JOIN (SELECT dept, SUM(salary) AS total FROM emp GROUP BY dept) s ON e.dept = s.dept
+----
+Alice   280
+Bob   280
+Carol   160
+Dave   160
+Eve   280
+
+query T rowsort
+SELECT DISTINCT dept FROM emp
+----
+eng
+sales
+
+query I
+SELECT COUNT(DISTINCT dept) FROM emp
+----
+2
+
+query I
+SELECT SUM(DISTINCT salary) FROM emp
+----
+340
+
+query I
+SELECT AVG(DISTINCT salary) FROM emp
+----
+85
+
+query T rowsort
+SELECT id FROM emp WHERE dept = 'eng' UNION SELECT id FROM emp WHERE dept = 'sales'
+----
+e1
+e2
+e3
+e4
+e5
+
+query T rowsort
+SELECT dept FROM emp UNION ALL SELECT dept FROM emp
+----
+eng
+eng
+eng
+eng
+eng
+eng
+sales
+sales
+sales
+sales
+
+query T rowsort
+SELECT id FROM emp WHERE dept = 'eng' INTERSECT SELECT id FROM emp WHERE id IN ('e1', 'e3')
+----
+e1
+
+query T rowsort
+SELECT id FROM emp EXCEPT SELECT id FROM emp WHERE dept = 'sales'
+----
+e1
+e2
+e5
+
+query T rowsort
+SELECT id FROM emp INTERSECT ALL SELECT id FROM emp WHERE id IN ('e1', 'e2')
+----
+e1
+e2
+
+statement error
+SELECT id FROM emp UNION SELECT id, name FROM emp

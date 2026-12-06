@@ -1,0 +1,89 @@
+# Wave 1: joins, grouping, aggregates, HAVING, CTEs and analytic windows.
+
+statement ok
+CREATE TABLE users FLEXIBLE (id STRING, name STRING, dept STRING, score INT)
+
+statement ok
+INSERT INTO users (id, name, dept, score) VALUES ('u1', 'Alice', 'eng', 10), ('u2', 'Bob', 'eng', 20), ('u3', 'Carol', 'sales', 30), ('u4', 'Dave', 'sales', 40)
+
+statement ok
+CREATE TABLE points FLEXIBLE (id STRING, user_id STRING, pts INT)
+
+statement ok
+INSERT INTO points (id, user_id, pts) VALUES ('p1', 'u1', 5), ('p2', 'u2', 7), ('p3', 'u3', 9)
+
+query T rowsort
+SELECT u.name, p.pts FROM users u JOIN points p ON u.id = p.user_id
+----
+Alice   5
+Bob   7
+Carol   9
+
+query T rowsort
+SELECT u.name, p.pts FROM users u INNER JOIN points p ON u.id = p.user_id
+----
+Alice   5
+Bob   7
+Carol   9
+
+query T rowsort
+SELECT u.name, p.pts FROM users u LEFT JOIN points p ON u.id = p.user_id
+----
+Alice   5
+Bob   7
+Carol   9
+Dave   NULL
+
+query I rowsort
+SELECT COUNT(*) FROM users
+----
+4
+
+query I rowsort
+SELECT SUM(score) FROM users
+----
+100
+
+query I rowsort
+SELECT AVG(score) FROM users
+----
+25
+
+query I rowsort
+SELECT MIN(score), MAX(score) FROM users
+----
+10   40
+
+query T rowsort
+SELECT dept, COUNT(*) AS n FROM users GROUP BY dept
+----
+eng   2
+sales   2
+
+query T rowsort
+SELECT dept, COUNT(*) AS n FROM users GROUP BY dept HAVING n > 1
+----
+eng   2
+sales   2
+
+query T rowsort
+WITH high AS (SELECT name FROM users WHERE score >= 30) SELECT name FROM high
+----
+Carol
+Dave
+
+query T rowsort
+SELECT name, dept, ROW_NUMBER() OVER (PARTITION BY dept ORDER BY score) AS rn FROM users
+----
+Alice   eng   1
+Bob   eng   2
+Carol   sales   1
+Dave   sales   2
+
+query T rowsort
+SELECT name, dept, score, SUM(score) OVER (PARTITION BY dept) AS total FROM users
+----
+Alice   eng   10   30
+Bob   eng   20   30
+Carol   sales   30   70
+Dave   sales   40   70

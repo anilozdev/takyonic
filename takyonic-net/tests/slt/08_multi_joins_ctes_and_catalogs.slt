@@ -1,0 +1,384 @@
+# Wave 4: multi-way joins, CTEs, derived tables and catalog views.
+statement ok
+CREATE TABLE ja (id STRING, a INT, grp STRING)
+
+statement ok
+CREATE TABLE jb (id STRING, b INT, grp STRING)
+
+statement ok
+CREATE TABLE jc (id STRING, c INT, grp STRING)
+
+statement ok
+CREATE TABLE jd (id STRING, d INT, grp STRING)
+
+statement ok
+INSERT INTO ja (id, a, grp) VALUES ('1', 10, 'x'), ('2', 20, 'y'), ('3', 30, 'x')
+
+statement ok
+INSERT INTO jb (id, b, grp) VALUES ('1', 100, 'x'), ('2', 200, 'y'), ('4', 400, 'x')
+
+statement ok
+INSERT INTO jc (id, c, grp) VALUES ('1', 1000, 'x'), ('2', 2000, 'y')
+
+statement ok
+INSERT INTO jd (id, d, grp) VALUES ('1', 10000, 'x'), ('2', 20000, 'y')
+
+query I rowsort
+SELECT a.id, b.id FROM ja a JOIN jb b ON a.id = b.id
+----
+1   1
+2   2
+
+query I rowsort
+SELECT a.id, b.id, c.id FROM ja a JOIN jb b ON a.id = b.id JOIN jc c ON b.id = c.id
+----
+1   1   1
+2   2   2
+
+query I rowsort
+SELECT a.id, b.id, c.id, d.id FROM ja a JOIN jb b ON a.id = b.id JOIN jc c ON b.id = c.id JOIN jd d ON c.id = d.id
+----
+1   1   1   1
+2   2   2   2
+
+query I rowsort
+SELECT x.id, y.id FROM ja x JOIN ja y ON x.id = y.id
+----
+1   1
+2   2
+3   3
+
+query I rowsort
+SELECT a.id, b.id FROM ja a JOIN jb b ON a.a < b.b
+----
+1   1
+1   2
+1   4
+2   1
+2   2
+2   4
+3   1
+3   2
+3   4
+
+query I rowsort
+SELECT a.id, b.id FROM ja a LEFT JOIN jb b ON a.id = b.id
+----
+1   1
+2   2
+3   NULL
+
+query I rowsort
+SELECT a.id, c.id FROM ja a LEFT JOIN jc c ON a.id = c.id
+----
+1   1
+2   2
+3   NULL
+
+query I rowsort
+SELECT a.id FROM ja a JOIN jb b ON a.grp = b.grp WHERE b.b > 150
+----
+1
+2
+3
+
+query I rowsort
+SELECT grp, COUNT(*) FROM ja GROUP BY grp
+----
+x   2
+y   1
+
+query I rowsort
+SELECT a.id, b.b FROM ja a JOIN jb b ON a.a * 10 = b.b
+----
+1   100
+2   200
+
+query I rowsort
+WITH x AS (SELECT id, a FROM ja) SELECT id FROM x
+----
+1
+2
+3
+
+query I rowsort
+WITH x AS (SELECT id, a FROM ja WHERE a > 10), y AS (SELECT id FROM x WHERE a < 30) SELECT id FROM y
+----
+2
+
+query I rowsort
+WITH x (k, v) AS (SELECT id, a FROM ja) SELECT k FROM x
+----
+1
+2
+3
+
+query I rowsort
+WITH x AS (SELECT id, a FROM ja WHERE a >= 20) SELECT a FROM x
+----
+20
+30
+
+query I rowsort
+SELECT d.id FROM (SELECT id FROM jd WHERE d > 10000) d
+----
+2
+
+query I rowsort
+SELECT d.id, a.id FROM ja a JOIN (SELECT id, d FROM jd WHERE d < 20000) d ON a.id = d.id
+----
+1   1
+
+query I rowsort
+SELECT COUNT(*) FROM (SELECT id FROM ja UNION ALL SELECT id FROM jb) u
+----
+6
+
+query T rowsort
+SELECT relname FROM pg_catalog.pg_class WHERE relname IN ('ja', 'jb')
+----
+ja
+jb
+
+query T rowsort
+SELECT nspname FROM pg_catalog.pg_namespace WHERE oid = 2200
+----
+public
+
+query T rowsort
+SELECT typname FROM pg_catalog.pg_type WHERE oid = 20
+----
+int8
+
+query T rowsort
+SELECT table_name FROM information_schema.tables WHERE table_name = 'ja'
+----
+ja
+
+query T rowsort
+SELECT column_name FROM information_schema.columns WHERE table_name = 'ja'
+----
+a
+grp
+id
+
+query T rowsort
+SELECT c.relname, n.nspname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'ja'
+----
+ja   public
+
+query T rowsort
+SELECT a.attname FROM pg_catalog.pg_attribute a WHERE a.attrelid = (SELECT oid FROM pg_catalog.pg_class WHERE relname = 'ja')
+----
+a
+grp
+id
+
+statement error
+SELECT id FROM ja JOIN jb ON ja.id = jb.id
+
+statement error
+SELECT grp FROM ja JOIN jb ON ja.id = jb.id
+
+statement error
+SELECT id FROM ja ORDER BY 0
+
+statement error
+SELECT id FROM ja ORDER BY 2
+
+statement error
+SELECT id FROM ja JOIN jb ON ja.id = jb.id ORDER BY 3
+
+query I
+SELECT COUNT(*) FROM ja JOIN jb ON ja.id = jb.id
+----
+2
+
+query I
+SELECT COUNT(*) FROM ja a JOIN jb b ON a.id = b.id WHERE a.a >= 0
+----
+2
+
+query I
+SELECT COUNT(*) FROM ja a JOIN jb b ON a.id = b.id WHERE a.a >= 10
+----
+2
+
+query I
+SELECT COUNT(*) FROM ja a JOIN jb b ON a.id = b.id WHERE a.a >= 20
+----
+1
+
+query I
+SELECT COUNT(*) FROM ja a JOIN jb b ON a.id = b.id WHERE a.a >= 30
+----
+0
+
+query I
+SELECT COUNT(*) FROM ja a JOIN jb b ON a.id = b.id WHERE a.a >= 40
+----
+0
+
+query I
+SELECT COUNT(*) FROM ja a JOIN jb b ON a.id = b.id WHERE b.b >= 100
+----
+2
+
+query I
+SELECT COUNT(*) FROM ja a JOIN jb b ON a.id = b.id WHERE b.b >= 150
+----
+1
+
+query I
+SELECT COUNT(*) FROM ja a JOIN jb b ON a.id = b.id WHERE b.b >= 200
+----
+1
+
+query I
+SELECT COUNT(*) FROM ja a JOIN jb b ON a.id = b.id WHERE b.b >= 250
+----
+0
+
+query I
+SELECT COUNT(*) FROM ja a LEFT JOIN jb b ON a.id = b.id WHERE b.id IS NULL
+----
+1
+
+query I
+SELECT COUNT(*) FROM ja a JOIN jb b ON a.a * 10 = b.b
+----
+2
+
+query I
+SELECT COUNT(*) FROM ja a JOIN jb b ON a.a + b.b > 200
+----
+6
+
+query T
+SELECT relname FROM pg_catalog.pg_class WHERE relname = 'ja'
+----
+ja
+
+query I
+SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'ja'
+----
+3
+
+query T
+SELECT relname FROM pg_catalog.pg_class WHERE relname = 'jb'
+----
+jb
+
+query I
+SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'jb'
+----
+3
+
+query T
+SELECT relname FROM pg_catalog.pg_class WHERE relname = 'jc'
+----
+jc
+
+query I
+SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'jc'
+----
+3
+
+query T
+SELECT relname FROM pg_catalog.pg_class WHERE relname = 'jd'
+----
+jd
+
+query I
+SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'jd'
+----
+3
+
+query I
+WITH x AS (SELECT id FROM ja) SELECT COUNT(*) FROM x
+----
+3
+
+query I
+WITH x AS (SELECT id FROM jb) SELECT COUNT(*) FROM x
+----
+3
+
+query I
+WITH x AS (SELECT id FROM jc) SELECT COUNT(*) FROM x
+----
+2
+
+query I
+WITH x AS (SELECT id FROM jd) SELECT COUNT(*) FROM x
+----
+2
+
+query I
+SELECT COUNT(*) FROM (SELECT id FROM ja) d
+----
+3
+
+query I
+SELECT COUNT(*) FROM (SELECT id FROM jb) d
+----
+3
+
+query I
+SELECT COUNT(*) FROM (SELECT id FROM jc) d
+----
+2
+
+query I
+SELECT COUNT(*) FROM (SELECT id FROM jd) d
+----
+2
+
+query T
+SELECT typname FROM pg_catalog.pg_type WHERE oid = 20
+----
+int8
+
+query T
+SELECT typname FROM pg_catalog.pg_type WHERE oid = 25
+----
+text
+
+query T
+SELECT typname FROM pg_catalog.pg_type WHERE oid = 16
+----
+bool
+
+statement error
+SELECT id FROM ja ORDER BY 4
+
+statement error
+SELECT id FROM ja ORDER BY 5
+
+statement error
+SELECT id FROM ja ORDER BY 6
+
+statement error
+SELECT id FROM ja ORDER BY 7
+
+statement error
+SELECT id FROM ja ORDER BY 8
+
+statement error
+SELECT id FROM ja ORDER BY 9
+
+statement error
+SELECT id FROM ja ORDER BY 10
+
+statement error
+SELECT id FROM ja ORDER BY 11
+
+statement error
+SELECT id FROM ja ORDER BY 12
+
+statement error
+SELECT id FROM ja JOIN jb ON ja.id = jb.id
+
+statement error
+SELECT grp FROM ja JOIN jb ON ja.id = jb.id
+
