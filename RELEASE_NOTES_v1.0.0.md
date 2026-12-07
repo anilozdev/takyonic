@@ -18,11 +18,12 @@ indexes, and embedded, TCP and PostgreSQL wire access.
 - **Deterministic errors:** no `.unwrap()` / `.expect()` in library code;
   strict `missing_docs` and `clippy::all` lints pass with `-D warnings`.
 - **Verified:** `cargo check --workspace`, `cargo clippy --workspace
-  --all-targets -- -D warnings`, and `cargo test --workspace` (**256 passed**
-  default / **257 passed** `--features simd`) exit `0` in both configurations.
+  --all-targets -- -D warnings`, and `cargo test --workspace` (**260 passed**
+  default / **261 passed** `--features simd`) exit `0` in both configurations.
   Real external clients were verified against the release server:
-  `psql (PostgreSQL) 17.12` Simple Query **15/15** and `psycopg 3.3.9`
-  Extended Query **14/14** checks passed.
+  `psql (PostgreSQL) 17.12` Simple Query **15/15**, `psycopg 3.3.9` Extended
+  Query **14/14**, and SQLAlchemy 2.1.10 over `postgresql+psycopg://` **16/16**
+  checks passed.
 
 ## Architectural highlights
 
@@ -100,7 +101,8 @@ Full five-suite tables, configuration and scalar-vs-SIMD deltas are in
 | DML | `RETURNING`, `ON CONFLICT DO NOTHING / DO UPDATE`, `TRUNCATE`, `ALTER TABLE` |
 | Isolation | G0/G1/P2/P3/P4 prevented; G2-item permitted (Snapshot Isolation); Hermitage + 8-client transfer stress |
 | `.slt` corpus | 522 assertions per wire mode (1,044 total), plus 308 vectorized-vs-row parity assertions |
-| Live clients | `psql 17.12` Simple Query 15/15; `psycopg 3.3.9` Extended Query 14/14 |
+| Live clients | `psql 17.12` Simple Query 15/15; `psycopg 3.3.9` Extended Query 14/14; SQLAlchemy 2.1.10 ORM 16/16 |
+| ORM reflection | virtual `pg_catalog` relations and helper functions, inline PK/UNIQUE DDL, typed result OIDs, savepoint/`DEALLOCATE` commands |
 
 ## Real PostgreSQL client compatibility
 

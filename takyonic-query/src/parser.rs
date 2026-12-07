@@ -129,6 +129,14 @@ impl<'a> PrattParser<'a> {
         }
     }
 
+    /// Identifier that may be double-quoted (libpq quotes savepoint names).
+    fn parse_name_token(&mut self, message: &str) -> Result<String> {
+        match self.peek() {
+            TokenKind::Ident | TokenKind::StringLit => Ok(self.advance().text.to_owned()),
+            _ => self.syntax(message),
+        }
+    }
+
     fn parse_bound(&mut self, message: &str) -> Result<ExprId> {
         match self.peek() {
             TokenKind::Number => {
@@ -211,6 +219,16 @@ impl<'a> PrattParser<'a> {
             TokenKind::Truncate => self.parse_truncate(start),
             TokenKind::Begin | TokenKind::Start => self.parse_transaction(start),
             TokenKind::Commit | TokenKind::Rollback => self.parse_transaction(start),
+            _ if self.is_word("SAVEPOINT") => self.parse_savepoint(start, false),
+            _ if self.is_word("RELEASE") => self.parse_savepoint(start, true),
+            _ if self.is_word("DEALLOCATE") => {
+                self.advance();
+                self.eat_word("PREPARE");
+                if !self.eat(TokenKind::All) && !self.eat_word("ALL") {
+                    let _ = self.parse_name_token("expected prepared statement name after DEALLOCATE");
+                }
+                self.finish(start, StatementKind::Deallocate)
+            }
             TokenKind::With => self.parse_with(start),
             _ => self.syntax("expected a TQL statement"),
         }
@@ -231,6 +249,42 @@ impl<'a> PrattParser<'a> {
             StatementKind::Backup { path }
         };
         self.finish(start, kind)
+    }
+
+    /// True when the next token is an unquoted identifier equal to `word`.
+    fn is_word(&self, word: &str) -> bool {
+        self.peek() == TokenKind::Ident && self.peek_token().text.eq_ignore_ascii_case(word)
+    }
+
+    fn eat_word(&mut self, word: &str) -> bool {
+        if self.is_word(word) {
+            self.advance();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect_word(&mut self, word: &str, message: &str) -> Result<()> {
+        if self.eat_word(word) {
+            Ok(())
+        } else {
+            self.syntax(message)
+        }
+    }
+
+    /// Parses `(col, col, ...)` for a table-level constraint.
+    fn parse_column_list(&mut self) -> Result<Vec<String>> {
+        self.expect_token(TokenKind::LParen, "expected '(' after constraint")?;
+        let mut columns = Vec::new();
+        loop {
+            columns.push(self.parse_ident("expected column name in constraint")?);
+            if !self.eat(TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect_token(TokenKind::RParen, "expected ')' after constraint columns")?;
+        Ok(columns)
     }
 
     fn parse_create(&mut self, start: Span) -> Result<StmtId> {
@@ -261,10 +315,37 @@ impl<'a> PrattParser<'a> {
         };
         self.expect_token(TokenKind::LParen, "expected '(' for field definitions")?;
         let mut fields = Vec::new();
-        if !self.check(TokenKind::RParen) {
-            loop {
+        let mut primary_key = None;
+        let mut uniques = Vec::new();
+        loop {
+            if self.check(TokenKind::RParen) {
+                break;
+            }
+            if self.is_word("CONSTRAINT") || self.is_word("PRIMARY") || self.check(TokenKind::Unique) {
+                // Standard SQL table constraints emitted by ORMs:
+                // `PRIMARY KEY (id)`, `UNIQUE (hostname)`, optionally named.
+                if self.eat_word("CONSTRAINT") {
+                    self.parse_ident("expected constraint name")?;
+                }
+                if self.eat_word("PRIMARY") {
+                    self.expect_word("KEY", "expected KEY after PRIMARY")?;
+                    let columns = self.parse_column_list()?;
+                    primary_key = Some(self.alloc_list(columns));
+                } else if self.eat(TokenKind::Unique) {
+                    self.eat_word("INDEX");
+                    self.eat_word("KEY");
+                    if self.peek() == TokenKind::Ident {
+                        // `UNIQUE INDEX ix_name (cols)` form.
+                        self.advance();
+                    }
+                    let columns = self.parse_column_list()?;
+                    uniques.push(self.alloc_list(columns));
+                } else {
+                    return self.syntax("expected PRIMARY KEY or UNIQUE constraint");
+                }
+            } else {
                 let field_name = self.parse_ident("expected field name")?;
-                let type_name = match self.peek() {
+                let mut type_name = match self.peek() {
                     TokenKind::Ident => self.advance().text.to_owned(),
                     TokenKind::Vector => {
                         self.advance();
@@ -276,6 +357,14 @@ impl<'a> PrattParser<'a> {
                     }
                     _ => return self.syntax("expected field type"),
                 };
+                // Two-word PostgreSQL type names.
+                if type_name.eq_ignore_ascii_case("DOUBLE") && self.is_word("PRECISION") {
+                    self.advance();
+                    type_name.push_str(" PRECISION");
+                } else if type_name.eq_ignore_ascii_case("CHARACTER") && self.is_word("VARYING") {
+                    self.advance();
+                    type_name.push_str(" VARYING");
+                }
                 let field_type = field_type_from_name(&type_name).ok_or_else(|| {
                     QueryError::Syntax {
                         message: format!("unknown field type '{type_name}'"),
@@ -293,19 +382,22 @@ impl<'a> PrattParser<'a> {
                     field_type,
                     nullable,
                 });
-                if !self.eat(TokenKind::Comma) {
-                    break;
-                }
+            }
+            if !self.eat(TokenKind::Comma) {
+                break;
             }
         }
         self.expect_token(TokenKind::RParen, "expected ')' after field definitions")?;
         let fields = self.alloc_list(fields);
+        let uniques = self.alloc_list(uniques);
         self.finish(
             start,
             StatementKind::CreateTable {
                 name,
                 mode,
                 fields,
+                primary_key,
+                uniques,
                 if_not_exists,
             },
         )
@@ -455,6 +547,20 @@ impl<'a> PrattParser<'a> {
         self.syntax("expected an isolation level after ISOLATION LEVEL")
     }
 
+    fn parse_savepoint(&mut self, start: Span, release: bool) -> Result<StmtId> {
+        self.advance(); // SAVEPOINT or RELEASE
+        self.eat_word("SAVEPOINT"); // RELEASE [SAVEPOINT] name
+        let name = self.parse_name_token("expected savepoint name")?;
+        self.finish(
+            start,
+            if release {
+                StatementKind::ReleaseSavepoint { name }
+            } else {
+                StatementKind::Savepoint { name }
+            },
+        )
+    }
+
     fn parse_transaction(&mut self, start: Span) -> Result<StmtId> {
         let is_begin = matches!(self.peek(), TokenKind::Begin | TokenKind::Start);
         let kind = match self.peek() {
@@ -466,6 +572,12 @@ impl<'a> PrattParser<'a> {
             _ => StatementKind::Rollback,
         };
         self.advance();
+        // `ROLLBACK TO [SAVEPOINT] name` is emitted by libpq savepoint blocks.
+        if !is_begin && self.eat(TokenKind::To) {
+            self.eat_word("SAVEPOINT");
+            let name = self.parse_name_token("expected savepoint name after ROLLBACK TO")?;
+            return self.finish(start, StatementKind::RollbackToSavepoint { name });
+        }
         // `TRANSACTION` / `WORK` are optional suffixes on all three commands.
         self.eat(TokenKind::Transaction);
         self.eat(TokenKind::Work);
@@ -715,18 +827,36 @@ impl<'a> PrattParser<'a> {
         projections: &mut Vec<Projection>,
         prefix: &str,
     ) -> String {
-        let name = match self.arena.get(expr) {
-            Some(Expr::Field { path }) if path.len() == 1 => path[0].clone(),
-            _ => {
-                let alias = format!("{prefix}_{}", projections.len());
-                projections.push(Projection {
-                    expr: Some(expr),
-                    alias: Some(alias.clone()),
-                });
-                alias
-            }
+        let field_path = match self.arena.get(expr) {
+            Some(Expr::Field { path }) => Some(path.clone()),
+            _ => None,
         };
-        name
+        if let Some(path) = field_path {
+            let name = path.last().cloned().unwrap_or_default();
+            // A qualified `alias.column` grouping key should reuse the
+            // matching SELECT projection rather than becoming a hidden
+            // synthetic alias; the aggregate result then carries the real
+            // column value under its unqualified name.
+            let arena = &self.arena;
+            if let Some(projection) = projections.iter_mut().find(|item| match &item.expr {
+                Some(id) => matches!(arena.get(*id), Some(Expr::Field { path: other }) if *other == path),
+                None => false,
+            }) {
+                if projection.alias.is_none() {
+                    projection.alias = Some(name.clone());
+                }
+                return name;
+            }
+            if path.len() == 1 {
+                return name;
+            }
+        }
+        let alias = format!("{prefix}_{}", projections.len());
+        projections.push(Projection {
+            expr: Some(expr),
+            alias: Some(alias.clone()),
+        });
+        alias
     }
 
     fn parse_over(&mut self) -> Result<(ListId<ExprId>, ListId<WindowOrder>, Option<WindowFrame>)> {
@@ -880,11 +1010,25 @@ impl<'a> PrattParser<'a> {
 
     fn parse_show(&mut self, start: Span) -> Result<StmtId> {
         self.advance();
-        let name = self.parse_dotted_name("expected parameter name after SHOW")?;
+        // libpq clients use PostgreSQL's multi-word spelling, e.g.
+        // `SHOW transaction isolation level` and `SHOW standard_conforming_strings`.
+        // Join every word (including keyword tokens) with underscores so the
+        // session setting lookup sees the canonical parameter name.
+        let mut parts = Vec::new();
+        while !matches!(self.peek(), TokenKind::Semicolon | TokenKind::Eof) {
+            let token = self.peek_token();
+            if token.kind != TokenKind::Dot {
+                parts.push(token.text.to_owned());
+            }
+            self.advance();
+        }
+        if parts.is_empty() {
+            return self.syntax("expected parameter name after SHOW");
+        }
         self.finish(
             start,
             StatementKind::Show {
-                name: name.to_ascii_lowercase(),
+                name: parts.join("_").to_ascii_lowercase(),
             },
         )
     }
@@ -937,7 +1081,7 @@ impl<'a> PrattParser<'a> {
             } else {
                 let expr = self.parse_expr(1)?;
                 let alias = if self.eat(TokenKind::As) {
-                    Some(self.parse_ident("expected alias after AS")?)
+                    Some(self.parse_name_token("expected alias after AS")?)
                 } else {
                     None
                 };
@@ -1050,7 +1194,7 @@ impl<'a> PrattParser<'a> {
             } else {
                 let expr = self.parse_expr(1)?;
                 let alias = if self.eat(TokenKind::As) {
-                    Some(self.parse_ident("expected alias after AS")?)
+                    Some(self.parse_name_token("expected alias after AS")?)
                 } else {
                     None
                 };
@@ -1069,7 +1213,8 @@ impl<'a> PrattParser<'a> {
                 let inner_start = self.peek_token().span;
                 let query = self.parse_set_union(inner_start)?;
                 self.expect_token(TokenKind::RParen, "expected ')' after derived table")?;
-                let alias = self.parse_ident("expected alias after derived table")?;
+                self.eat(TokenKind::As);
+                let alias = self.parse_name_token("expected alias after derived table")?;
                 Source {
                     table: alias,
                     record_id: None,
@@ -1111,7 +1256,8 @@ impl<'a> PrattParser<'a> {
                 let inner_start = self.peek_token().span;
                 let query = self.parse_set_union(inner_start)?;
                 self.expect_token(TokenKind::RParen, "expected ')' after derived JOIN table")?;
-                let alias = self.parse_ident("expected alias after derived JOIN table")?;
+                self.eat(TokenKind::As);
+                let alias = self.parse_name_token("expected alias after derived JOIN table")?;
                 (alias, Some(query))
             } else {
                 (self.parse_dotted_name("expected table after JOIN")?, None)
@@ -1363,6 +1509,50 @@ impl<'a> PrattParser<'a> {
     /// `ILIKE`) including their optional `NOT` forms. Returns `None` when the
     /// next token is not one of those predicates.
     fn parse_infix_extended(&mut self, left: ExprId) -> Result<Option<ExprId>> {
+        // PostgreSQL's `expr = ANY (ARRAY[a, b, ...])` is SQL `IN` syntax.
+        // SQLAlchemy emits it for catalog `relkind` filters.
+        let any_comparison = matches!(self.peek(), TokenKind::Eq | TokenKind::Ne)
+            && self.peek_at(1) == TokenKind::Ident
+            && self
+                .tokens
+                .get(self.pos + 1)
+                .is_some_and(|token| token.text.eq_ignore_ascii_case("ANY"))
+            && self.peek_at(2) == TokenKind::LParen;
+        if any_comparison {
+            let negated = self.peek() == TokenKind::Ne;
+            self.advance(); // comparison operator
+            self.advance(); // ANY
+            self.advance(); // '('
+            self.eat_word("ARRAY");
+            // SQLAlchemy emits `ARRAY[...]`, while PostgreSQL also accepts
+            // `ARRAY(...)`.
+            let array_parens = if self.eat(TokenKind::LBracket) {
+                false
+            } else if self.eat(TokenKind::LParen) {
+                true
+            } else {
+                return self.syntax("expected '[' or '(' after ARRAY");
+            };
+            let mut items = Vec::new();
+            loop {
+                items.push(self.parse_expr(1)?);
+                if !self.eat(TokenKind::Comma) {
+                    break;
+                }
+            }
+            if array_parens {
+                self.expect_token(TokenKind::RParen, "expected ')' after ARRAY elements")?;
+            } else {
+                self.expect_token(TokenKind::RBracket, "expected ']' after ARRAY elements")?;
+            }
+            self.expect_token(TokenKind::RParen, "expected ')' after ANY")?;
+            let items = self.alloc_list(items);
+            return Ok(Some(self.alloc(Expr::Extended(ExtendedExpr::InList {
+                value: left,
+                items,
+                negated,
+            }))));
+        }
         let negated = if self.check(TokenKind::Not)
             && matches!(
                 self.peek_at(1),
@@ -1380,8 +1570,20 @@ impl<'a> PrattParser<'a> {
                 let is_not = self.eat(TokenKind::Not);
                 if self.eat(TokenKind::Null) {
                     ExtendedExpr::IsNull { value: left, negated: negated || is_not }
+                } else if self.eat(TokenKind::True) || self.eat(TokenKind::False) {
+                    // `expr IS TRUE/FALSE` is equality with a boolean literal.
+                    let truth = self.tokens[self.pos - 1].kind == TokenKind::True;
+                    let rhs = self.alloc(Expr::Bool(truth));
+                    let eq = self.alloc(Expr::Binary { op: BinaryOp::Eq, left, right: rhs });
+                    if negated || is_not {
+                        return Ok(Some(self.alloc(Expr::Unary {
+                            op: UnaryOp::Not,
+                            operand: eq,
+                        })));
+                    }
+                    return Ok(Some(eq));
                 } else {
-                    return self.syntax("expected NULL after IS");
+                    return self.syntax("expected NULL, TRUE or FALSE after IS");
                 }
             }
             TokenKind::Between => {
@@ -1475,6 +1677,17 @@ impl<'a> PrattParser<'a> {
         if !self.check(TokenKind::RParen) {
             loop {
                 args.push(self.parse_expr(1)?);
+                if self.eat(TokenKind::Order) {
+                    // `array_agg(x ORDER BY y)` — the ordering is irrelevant
+                    // to the scalar helper result but must be consumed.
+                    self.expect_token(TokenKind::By, "expected BY after ORDER in function")?;
+                    loop {
+                        self.parse_expr(1)?;
+                        if !self.eat(TokenKind::Comma) {
+                            break;
+                        }
+                    }
+                }
                 if !self.eat(TokenKind::Comma) {
                     break;
                 }
@@ -1739,6 +1952,17 @@ impl<'a> PrattParser<'a> {
             }
             TokenKind::Ident => {
                 let first = token.text.to_owned();
+                // PostgreSQL's `CAST(expr AS type)` form used by ORM catalog
+                // queries, equivalent to the postfix `expr::type` operator.
+                if first.eq_ignore_ascii_case("CAST") && self.peek_at(1) == TokenKind::LParen {
+                    self.advance();
+                    self.advance();
+                    let expr = self.parse_expr(1)?;
+                    self.expect_token(TokenKind::As, "expected AS in CAST")?;
+                    let type_name = self.parse_name_token("expected type name in CAST")?;
+                    self.expect_token(TokenKind::RParen, "expected ')' after CAST")?;
+                    return Ok(self.alloc(Expr::Cast { expr, type_name }));
+                }
                 self.advance();
                 if self.check(TokenKind::LParen) {
                     let name = first.to_ascii_uppercase();
@@ -1757,7 +1981,32 @@ impl<'a> PrattParser<'a> {
                 }
                 let mut path = vec![first];
                 while self.eat(TokenKind::Dot) {
+                    // PostgreSQL drivers call catalog helpers with a
+                    // `pg_catalog.` qualifier, e.g. `pg_catalog.version()` or
+                    // `pg_catalog.format_type(a.atttypid, a.atttypmod)`.
+                    let system = match self.peek() {
+                        TokenKind::Version => Some("version"),
+                        TokenKind::CurrentUser => Some("current_user"),
+                        TokenKind::CurrentSchema => Some("current_schema"),
+                        TokenKind::CurrentDatabase => Some("current_database"),
+                        _ => None,
+                    };
+                    if let Some(name) = system {
+                        self.advance();
+                        if self.eat(TokenKind::LParen) {
+                            self.expect_token(TokenKind::RParen, "expected ')' after function")?;
+                        }
+                        return Ok(self.alloc(Expr::SystemFunc(name.to_owned())));
+                    }
                     path.push(self.parse_ident("expected field after '.'")?);
+                }
+                if self.check(TokenKind::LParen) {
+                    let name = path.last().cloned().unwrap_or_default().to_ascii_uppercase();
+                    if !is_scalar_func(&name) {
+                        return self.syntax("unknown function");
+                    }
+                    let args = self.parse_scalar_args()?;
+                    return Ok(self.alloc(Expr::Extended(ExtendedExpr::Func { name, args })));
                 }
                 Ok(self.alloc(Expr::Field { path }))
             }
@@ -1831,6 +2080,27 @@ fn is_scalar_func(name: &str) -> bool {
             | "BTRIM"
             | "SUBSTRING"
             | "SUBSTR"
+            // PostgreSQL catalog helper functions used by ORM reflection.
+            | "FORMAT_TYPE"
+            | "PG_TABLE_IS_VISIBLE"
+            | "PG_TYPE_IS_VISIBLE"
+            | "PG_COLLATION_IS_VISIBLE"
+            | "PG_INDEX_COLUMN_IS_VISIBLE"
+            | "PG_GET_EXPR"
+            | "PG_GET_CONSTRAINTDEF"
+            | "PG_GET_INDEXDEF"
+            | "PG_GET_VIEWDEF"
+            | "PG_GET_SERIAL_SEQUENCE"
+            | "COL_DESCRIPTION"
+            | "OBJ_DESCRIPTION"
+            | "JSON_BUILD_OBJECT"
+            | "ARRAY_AGG"
+            | "MIN"
+            | "MAX"
+            | "BOOL_AND"
+            | "UNNEST"
+            | "GENERATE_SUBSCRIPTS"
+            | "CURRENT_SETTING"
     )
 }
 
@@ -1838,10 +2108,10 @@ fn field_type_from_name(name: &str) -> Option<FieldType> {
     Some(match name.to_ascii_uppercase().as_str() {
         "NULL" => FieldType::Null,
         "BOOL" | "BOOLEAN" => FieldType::Bool,
-        "INT" | "INT64" => FieldType::Int64,
-        "FLOAT" | "FLOAT64" => FieldType::Float64,
+        "INT" | "INT64" | "INTEGER" | "INT4" | "SERIAL" | "SERIAL4" | "BIGSERIAL" => FieldType::Int64,
+        "FLOAT" | "FLOAT64" | "DOUBLE PRECISION" | "REAL" | "DOUBLE" => FieldType::Float64,
         "DECIMAL" => FieldType::Decimal,
-        "STRING" | "TEXT" => FieldType::String,
+        "STRING" | "TEXT" | "VARCHAR" | "CHARACTER VARYING" | "CHAR" => FieldType::String,
         "BYTES" | "BLOB" => FieldType::Bytes,
         "TIMESTAMP" => FieldType::Timestamp,
         "RECORDID" => FieldType::RecordId,
@@ -1911,6 +2181,36 @@ mod tests {
             assert!(!stmt.span.is_empty(), "empty span for {text}");
         }
         assert!(!arena.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn postgres_orm_syntax_parses() -> Result<()> {
+        let mut arena = QueryArena::new();
+        let sql = [
+            "CREATE TABLE nodes (id SERIAL NOT NULL, hostname VARCHAR NOT NULL, \
+             region VARCHAR NOT NULL, active BOOLEAN NOT NULL, PRIMARY KEY (id), UNIQUE (hostname))",
+            "CREATE TABLE metrics (id SERIAL NOT NULL, node_id INTEGER NOT NULL, \
+             ts INTEGER NOT NULL, cpu DOUBLE PRECISION NOT NULL, PRIMARY KEY (id))",
+            "SELECT pg_catalog.pg_class.relname FROM pg_catalog.pg_class \
+             JOIN pg_catalog.pg_namespace AS n ON n.oid = pg_catalog.pg_class.relnamespace \
+             WHERE pg_catalog.pg_class.relkind = ANY (ARRAY['r', 'p']) \
+             AND pg_catalog.pg_class.relpersistence != 't'",
+            "SELECT pg_catalog.format_type(a.atttypid, a.atttypmod) AS format_type \
+             FROM pg_catalog.pg_attribute a",
+            "SELECT CAST(CAST(a.attrelid AS REGCLASS) AS TEXT) FROM pg_catalog.pg_attribute a",
+            "SELECT attr.attname AS \"default\" FROM pg_catalog.pg_attribute attr \
+             WHERE attr.attidentity IS true",
+            "SHOW transaction isolation level",
+            "SAVEPOINT \"sp_1\"",
+            "ROLLBACK TO SAVEPOINT \"sp_1\"",
+            "RELEASE \"sp_1\"",
+            "DEALLOCATE ALL",
+        ];
+        for text in sql {
+            let root = PrattParser::new(text, &mut arena)?.parse()?;
+            assert!(arena.get(root).is_some(), "missing AST for {text}");
+        }
         Ok(())
     }
 

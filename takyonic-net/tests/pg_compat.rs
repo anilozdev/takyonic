@@ -319,6 +319,52 @@ fn explain_emits_query_plan_rows() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Driver session control statements and typed result OIDs used by ORMs.
+#[test]
+fn orm_session_commands_and_typed_oids() -> Result<(), Box<dyn Error>> {
+    let dir = temp()?;
+    let db = Takyonic::open(&dir)?;
+    let mut server = PgServer::bind(
+        PgConfig {
+            address: "127.0.0.1:0".into(),
+            timeout: Duration::from_secs(5),
+        },
+        db,
+    )?;
+    let address = server.address()?;
+    server.start()?;
+    let mut client = Client::connect(address)?;
+
+    let messages = client.simple(
+        "SAVEPOINT \"sp_1\"; ROLLBACK TO SAVEPOINT \"sp_1\"; RELEASE \"sp_1\"; \
+         DEALLOCATE ALL; SHOW transaction isolation level;",
+    )?;
+    assert_eq!(messages.iter().filter(|m| m.tag == b'Z').count(), 1);
+    assert!(messages.iter().any(|m| m.tag == b'D' && m.text().contains("repeatable read")));
+
+    let typed = client.simple("SELECT 7::INTEGER AS n")?;
+    let description = typed.iter().find(|m| m.tag == b'T').ok_or("missing RowDescription")?;
+    // [count i16][name\0][table oid i32][attr i16][type oid i32]
+    let name_end = description.body[2..]
+        .iter()
+        .position(|byte| *byte == 0)
+        .ok_or("unterminated column name")?
+        + 3;
+    let oid = i32::from_be_bytes([
+        description.body[name_end + 6],
+        description.body[name_end + 7],
+        description.body[name_end + 8],
+        description.body[name_end + 9],
+    ]);
+    assert_eq!(oid, 20, "integer literal should advertise int8 OID");
+
+    drop(client);
+    server.shutdown();
+    server.join()?;
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// libpq-based clients (psql, psycopg, JDBC) probe SSL and GSS encryption
 /// before the real startup packet. Each probe must receive a single `N`
 /// byte, never an ErrorResponse, or the connection fails during handshake.

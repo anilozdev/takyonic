@@ -5,8 +5,8 @@ use takyonic_core::{RecordId, TableId, Value};
 use crate::ast::{AggFunc, BinaryOp, OrderTerm, SetOpKind, SubqueryKind, UnaryOp};
 use crate::error::{QueryError, Result};
 use crate::planner::{
-    plan_output_columns, width_nanos, Assignment, ExtendedKind, PhysicalPlan, PlanKind, Projection,
-    ScalarExpr, ScanPlan, WindowSpec,
+    plan_output_columns, width_nanos, Assignment, ExtendedKind, ExtendedScalar, PhysicalPlan,
+    PlanKind, Projection, ScalarExpr, ScanPlan, WindowSpec,
 };
 use crate::vector::{VectorBucketSpec, VectorPredicate};
 
@@ -821,7 +821,7 @@ impl CompilerState {
             for projection in projections {
                 if let Some(ScalarExpr::Call { arg, .. }) = &projection.expr {
                     let column = match &**arg {
-                        ScalarExpr::Field(path) => path.last().cloned().unwrap_or_default(),
+                        ScalarExpr::Field(path) => path.join("."),
                         other => expr_label(other),
                     };
                     let out = self.regs.fresh()?;
@@ -860,19 +860,38 @@ impl CompilerState {
         }
         self.code[jump] = Op::Jump { target: loop_start };
 
-        if !group_by.is_empty() || projections.iter().any(|p| matches!(p.expr, Some(ScalarExpr::Call { .. }))) {
+        if !group_by.is_empty()
+            || projections.iter().any(|p| {
+                matches!(p.expr, Some(ScalarExpr::Call { .. }))
+                    || matches!(&p.expr, Some(ScalarExpr::Extended(expr))
+                        if matches!(expr.as_ref(), ExtendedScalar::Func { name, .. } if name == "ARRAY_AGG"))
+            })
+        {
             let aggregates = projections
                 .iter()
                 .filter_map(|projection| match &projection.expr {
                     Some(ScalarExpr::Call { func, arg }) => {
                         let column = match &**arg {
-                            ScalarExpr::Field(path) => path.last().cloned().unwrap_or_default(),
+                            ScalarExpr::Field(path) => path.join("."),
                             _ => return None,
                         };
                         let alias = projection.alias.clone().unwrap_or_else(|| {
                             format!("{}({column})", func.as_str())
                         });
                         Some((*func, column, alias))
+                    }
+                    Some(ScalarExpr::Extended(expr))
+                        if matches!(expr.as_ref(), ExtendedScalar::Func { name, .. } if name == "ARRAY_AGG") =>
+                    {
+                        let ExtendedScalar::Func { args, .. } = expr.as_ref() else {
+                            return None;
+                        };
+                        let column = match args.first() {
+                            Some(ScalarExpr::Field(path)) => path.join("."),
+                            _ => return None,
+                        };
+                        let alias = projection.alias.clone().unwrap_or_else(|| "array_agg".to_owned());
+                        Some((AggFunc::ArrayAgg, column, alias))
                     }
                     _ => None,
                 })
@@ -906,12 +925,18 @@ impl CompilerState {
     }
 
     fn projection_names(&self, projections: &[Projection], group_by: &[String]) -> Vec<String> {
-        if !group_by.is_empty() || projections.iter().any(|p| matches!(p.expr, Some(ScalarExpr::Call { .. }))) {
+        if !group_by.is_empty()
+            || projections.iter().any(|p| {
+                matches!(p.expr, Some(ScalarExpr::Call { .. }))
+                    || matches!(&p.expr, Some(ScalarExpr::Extended(expr))
+                        if matches!(expr.as_ref(), ExtendedScalar::Func { name, .. } if name == "ARRAY_AGG"))
+            })
+        {
             let mut names = group_by.to_vec();
             for projection in projections {
                 if let Some(ScalarExpr::Call { func, arg }) = &projection.expr {
                     let column = match arg.as_ref() {
-                        ScalarExpr::Field(path) => path.last().cloned().unwrap_or_default(),
+                        ScalarExpr::Field(path) => path.join("."),
                         _ => "*".to_owned(),
                     };
                     names.push(projection.alias.clone().unwrap_or_else(|| {
@@ -1024,7 +1049,7 @@ impl CompilerState {
 
 fn expr_label(expr: &ScalarExpr) -> String {
     match expr {
-        ScalarExpr::Field(path) => path.join("."),
+        ScalarExpr::Field(path) => path.last().cloned().unwrap_or_else(|| "?column?".to_owned()),
         ScalarExpr::Const(Value::String(value)) => value.clone(),
         ScalarExpr::Const(value) => format!("{value:?}"),
         ScalarExpr::Binary { op, .. } => op.as_str().to_owned(),

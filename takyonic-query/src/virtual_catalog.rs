@@ -31,6 +31,24 @@ pub enum VirtualRelation {
     PgAttribute,
     /// `pg_catalog.pg_index`
     PgIndex,
+    /// `pg_catalog.pg_attrdef` (default expressions; always empty).
+    PgAttrdef,
+    /// `pg_catalog.pg_description` (catalog comments; always empty).
+    PgDescription,
+    /// `pg_catalog.pg_sequence` (identity metadata; always empty).
+    PgSequence,
+    /// `pg_catalog.pg_collation` (collation metadata; always empty).
+    PgCollation,
+    /// `pg_catalog.pg_am` (access methods; always empty).
+    PgAm,
+    /// `pg_catalog.pg_opclass` (operator classes; always empty).
+    PgOpclass,
+    /// `pg_catalog.pg_constraint` (constraints; always empty).
+    PgConstraint,
+    /// `pg_catalog.pg_tablespace` (tablespaces; always empty).
+    PgTablespace,
+    /// `pg_catalog.pg_inherits` (inheritance links; always empty).
+    PgInherits,
     /// `information_schema.tables`
     InformationSchemaTables,
     /// `information_schema.columns`
@@ -54,6 +72,15 @@ impl VirtualRelation {
             "pg_class" | "class" => Some(Self::PgClass),
             "pg_attribute" | "attribute" => Some(Self::PgAttribute),
             "pg_index" | "index" => Some(Self::PgIndex),
+            "pg_attrdef" | "attrdef" => Some(Self::PgAttrdef),
+            "pg_description" | "description" => Some(Self::PgDescription),
+            "pg_sequence" | "sequence" => Some(Self::PgSequence),
+            "pg_collation" | "collation" => Some(Self::PgCollation),
+            "pg_am" | "am" => Some(Self::PgAm),
+            "pg_opclass" | "opclass" => Some(Self::PgOpclass),
+            "pg_constraint" | "constraint" => Some(Self::PgConstraint),
+            "pg_tablespace" | "tablespace" => Some(Self::PgTablespace),
+            "pg_inherits" | "inherits" => Some(Self::PgInherits),
             "tables" if lowered.starts_with("information_schema.") => Some(Self::InformationSchemaTables),
             "columns" if lowered.starts_with("information_schema.") => Some(Self::InformationSchemaColumns),
             _ => None,
@@ -67,19 +94,37 @@ impl VirtualRelation {
             Self::PgNamespace => &["oid", "nspname", "nspowner"],
             Self::PgType => &[
                 "oid", "typname", "typnamespace", "typlen", "typtype", "typcategory",
-                "typbasetype", "typelem",
+                "typbasetype", "typelem", "typcollation",
             ],
             Self::PgClass => &[
                 "oid", "relname", "relnamespace", "relkind", "reltuples", "relnatts",
-                "relhasindex",
+                "relhasindex", "relpersistence",
             ],
             Self::PgAttribute => &[
                 "attrelid", "attname", "atttypid", "attlen", "attnum", "attnotnull",
-                "atthasdef", "attisdropped",
+                "atthasdef", "attisdropped", "atttypmod", "attgenerated", "attidentity",
+                "attcollation",
             ],
             Self::PgIndex => &[
                 "indexrelid", "indrelid", "indnatts", "indisunique", "indisprimary", "indkey",
+                "indisvalid", "indnkeyatts", "indnullsnotdistinct", "indoption", "indpred",
+                "indexprs", "indisclustered", "indclass",
             ],
+            Self::PgAttrdef => &["adbin", "adrelid", "adnum"],
+            Self::PgDescription => &["objoid", "objsubid", "description"],
+            Self::PgSequence => &[
+                "seqrelid", "seqstart", "seqincrement", "seqmin", "seqmax", "seqcache",
+                "seqcycle",
+            ],
+            Self::PgCollation => &["oid", "collname", "collnamespace"],
+            Self::PgAm => &["oid", "amname"],
+            Self::PgOpclass => &["oid", "opcname"],
+            Self::PgConstraint => &[
+                "oid", "conname", "connamespace", "contype", "condeferrable", "condeferred",
+                "conrelid", "confrelid", "conkey", "confkey", "conparentid", "convalidated",
+            ],
+            Self::PgTablespace => &["oid", "spcname"],
+            Self::PgInherits => &["inhrelid", "inhparent", "inhseqno"],
             Self::InformationSchemaTables => &["table_catalog", "table_schema", "table_name", "table_type"],
             Self::InformationSchemaColumns => &[
                 "table_catalog", "table_schema", "table_name", "column_name",
@@ -101,6 +146,15 @@ impl VirtualRelation {
             Self::PgClass => self.pg_class(catalog, stats),
             Self::PgAttribute => self.pg_attribute(catalog),
             Self::PgIndex => self.pg_index(catalog),
+            Self::PgAttrdef
+            | Self::PgDescription
+            | Self::PgSequence
+            | Self::PgCollation
+            | Self::PgAm
+            | Self::PgOpclass
+            | Self::PgConstraint
+            | Self::PgTablespace
+            | Self::PgInherits => Ok(Vec::new()),
             Self::InformationSchemaTables => {
                 let mut out = Vec::new();
                 for table in catalog.list()? {
@@ -129,6 +183,7 @@ impl VirtualRelation {
                 v(tuples.min(i64::MAX as u64) as i64),
                 v(table.fields.len() as i64),
                 b(!catalog.list_indexes(Some(&table.name))?.is_empty()),
+                s("p"), // relpersistence: permanent relation
             ]));
         }
         for index in catalog.list_indexes(None)? {
@@ -140,6 +195,7 @@ impl VirtualRelation {
                 v(0),
                 v(index.columns.len() as i64),
                 b(false),
+                s("p"),
             ]));
         }
         Ok(out)
@@ -159,6 +215,10 @@ impl VirtualRelation {
                     b(!field.nullable),
                     b(false),
                     b(false),
+                    v(-1), // atttypmod
+                    Value::Null, // attgenerated
+                    Value::Null, // attidentity
+                    Value::Null, // attcollation
                 ]));
             }
         }
@@ -181,8 +241,19 @@ impl VirtualRelation {
                 v(table.map_or(0, |value| class_oid(value.id.as_u32()))),
                 v(index.columns.len() as i64),
                 b(index.unique),
-                b(false),
+                // Constraints created from `PRIMARY KEY (...)` are named
+                // `pk_<table>_...`; expose them as primary indexes so ORM
+                // reflection can recover the PK constraint.
+                b(index.name.starts_with("pk_")),
                 s(&keys),
+                b(true), // indisvalid
+                v(0), // indnkeyatts (implicit indexes expose no reflected columns)
+                b(false), // indnullsnotdistinct
+                s(&vec!["0"; index.columns.len()].join(" ")), // indoption
+                Value::Null, // indpred
+                Value::Null, // indexprs
+                b(false), // indisclustered
+                Value::Null, // indclass
             ]));
         }
         Ok(out)
@@ -285,6 +356,7 @@ fn pg_types() -> Vec<Vec<Value>> {
                 s(category),
                 v(0),
                 v(*length),
+                v(0), // typcollation
             ])
         })
         .collect()

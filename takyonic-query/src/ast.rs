@@ -220,6 +220,8 @@ pub enum AggFunc {
     SumDistinct,
     /// `AVG(DISTINCT expr)`
     AvgDistinct,
+    /// `ARRAY_AGG(expr)` — reflected as a space-separated value string.
+    ArrayAgg,
 }
 
 impl AggFunc {
@@ -236,6 +238,7 @@ impl AggFunc {
             Self::CountDistinct => "COUNT(DISTINCT)",
             Self::SumDistinct => "SUM(DISTINCT)",
             Self::AvgDistinct => "AVG(DISTINCT)",
+            Self::ArrayAgg => "ARRAY_AGG",
         }
     }
 }
@@ -631,9 +634,30 @@ pub enum StatementKind {
         mode: SchemaMode,
         /// Declared fields.
         fields: ListId<FieldDef>,
+        /// Table-level `PRIMARY KEY (...)` column list, when supplied.
+        primary_key: Option<ListId<String>>,
+        /// Table-level `UNIQUE (...)` column lists.
+        uniques: ListId<ListId<String>>,
         /// `IF NOT EXISTS` was supplied.
         if_not_exists: bool,
     },
+    /// `SAVEPOINT name` (no-op for Takyonic's single-snapshot sessions).
+    Savepoint {
+        /// Savepoint name.
+        name: String,
+    },
+    /// `RELEASE [SAVEPOINT] name`.
+    ReleaseSavepoint {
+        /// Savepoint name.
+        name: String,
+    },
+    /// `ROLLBACK TO [SAVEPOINT] name`.
+    RollbackToSavepoint {
+        /// Savepoint name.
+        name: String,
+    },
+    /// `DEALLOCATE [PREPARE] ALL|name` (no-op for unnamed-only sessions).
+    Deallocate,
     /// `DROP TABLE [IF EXISTS] name`
     DropTable {
         /// Table name.

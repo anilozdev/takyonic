@@ -827,6 +827,15 @@ impl Vm {
     fn read_field(&self, tx: &Transaction, row_reg: Register, path: &[String]) -> Result<Value> {
         let row = self.reg_row(row_reg)?;
         let mut current = row.clone();
+        // A fully qualified reference (`pg_catalog.pg_namespace.nspname`,
+        // `nodes.id`) resolves against in-memory row columns by suffix before
+        // any record-link traversal is attempted.
+        if current.bytes.is_empty() {
+            let full = path.join(".");
+            if let Some(position) = crate::planner::resolve_column(&current.columns, &full)? {
+                return Ok(current.values.get(position).cloned().unwrap_or(Value::Null));
+            }
+        }
         if path.len() >= 2 && current.bytes.is_empty() {
             let joined = format!("{}.{}", path[0], path[1]);
             if let Some(position) = current.columns.iter().position(|name| name == &joined) {
@@ -855,6 +864,18 @@ impl Vm {
             }
             if let Some(position) = crate::planner::resolve_column(&current.columns, &path[1])? {
                 return Ok(current.values.get(position).cloned().unwrap_or(Value::Null));
+            }
+            // Three-part catalog references (`pg_catalog.pg_constraint.oid`)
+            // first try the table-qualified suffix, then the bare column name.
+            if let (Some(last), Some(table)) = (path.last(), path.get(path.len() - 2)) {
+                let qualified = format!("{table}.{last}");
+                for candidate in [qualified.as_str(), last.as_str()] {
+                    if let Ok(Some(position)) =
+                        crate::planner::resolve_column(&current.columns, candidate)
+                    {
+                        return Ok(current.values.get(position).cloned().unwrap_or(Value::Null));
+                    }
+                }
             }
         }
         for (index, segment) in path.iter().enumerate() {
@@ -1258,6 +1279,7 @@ fn aggregate(
             .iter()
             .map(|(func, _, _)| match func {
                 AggFunc::Count => Value::Int64(0),
+                AggFunc::ArrayAgg => Value::String(String::new()),
                 _ => Value::Null,
             })
             .collect();
@@ -1322,6 +1344,17 @@ fn aggregate(
 fn compute_aggregate(func: AggFunc, values: &[Value]) -> Value {
     match func {
         AggFunc::Count => Value::Int64(values.iter().filter(|value| !value.is_null()).count() as i64),
+        AggFunc::ArrayAgg => Value::String(
+            values
+                .iter()
+                .filter(|value| !value.is_null())
+                .map(|value| match value {
+                    Value::String(text) => text.clone(),
+                    other => format!("{other:?}"),
+                })
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
         AggFunc::Sum | AggFunc::Avg => {
             let numbers: Vec<f64> = values.iter().filter_map(|value| numeric(value).ok()).collect();
             if numbers.is_empty() {

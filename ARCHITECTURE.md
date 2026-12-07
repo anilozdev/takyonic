@@ -1355,9 +1355,18 @@ checks and `psycopg 3.3.9` (bundled libpq) passed **14/14** Extended Query
 checks. Those runs drove the handshake fixes (bare `N` for `SSLRequest` /
 `GSSENCRequest`), ISO-8601 timestamp parameters, `EXPLAIN QUERY PLAN` result
 rows, CTE `GROUP BY` analytics, hidden window keys, and durable deletes.
+SQLAlchemy 2.1.10 over `postgresql+psycopg://` also passed 16/16 checks:
+declarative DDL with inline PK/UNIQUE constraints, `inspect()` reflection of
+schemas/tables/columns/PK/indexes, `MetaData.reflect`, unit-of-work CRUD with
+rollback, ORM joins/aggregates/windows, and PostgreSQL-dialect UPSERT with
+`RETURNING`. Supporting changes include additional virtual `pg_catalog`
+relations and helper functions, PostgreSQL `CAST`/`ANY (ARRAY[...])`/`IS TRUE`
+syntax, savepoint/`DEALLOCATE` session commands, parameter-value-independent
+`Parse`, canonical integer record keys for `ON CONFLICT`, and typed result OIDs.
+
 Final workspace verification: `cargo check --workspace`, clippy `-D warnings`,
 and `cargo tree --workspace` exit `0`, with `cargo test --workspace` reporting
-**256 passed** by default and **257 passed** with `--features simd`.
+**260 passed** by default and **261 passed** with `--features simd`.
 
 ---
 

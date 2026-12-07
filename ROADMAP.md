@@ -283,8 +283,17 @@ tag points at the tip of `main`.
   before projection via `Op::ProjectOutput`, preserving row/vectorized parity.
 * [x] `collect_bounded` retains committed tombstones during version resolution
   so `DELETE`/`TRUNCATE` rows cannot reappear from earlier SSTable levels.
+* [x] SQLAlchemy 2.1.10 + psycopg 3.3.9 verified over
+  `postgresql+psycopg://` with **16/16** checks: declarative `create_all`,
+  `inspect()` schema/table/column/PK/index reflection, `MetaData.reflect`,
+  unit-of-work CRUD with rollback, ORM joins/aggregates/windows, and PostgreSQL
+  dialect UPSERT `RETURNING`. Supporting fixes: ORM-style DDL types and table
+  constraints, `CAST(... AS ...)`, `ANY (ARRAY[...])`, `IS TRUE`, quoted aliases,
+  multi-word `SHOW`, savepoint/`DEALLOCATE` commands, more virtual `pg_catalog`
+  relations/helper functions, value-independent `Parse`, canonical integer
+  conflict keys, and typed result OIDs.
 * [x] Regression tests added for each fix. Final verification in both default
   and `simd` configurations: `cargo check --workspace`, `cargo clippy
   --workspace --all-targets -- -D warnings`, and `cargo tree --workspace` exit
-  `0`; `cargo test --workspace` reports **256 passed** (default) and
-  **257 passed** (`--features simd`).
+  `0`; `cargo test --workspace` reports **260 passed** (default) and
+  **261 passed** (`--features simd`).

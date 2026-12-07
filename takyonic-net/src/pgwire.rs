@@ -710,6 +710,35 @@ fn row_description(columns: &[String]) -> Vec<u8> {
     row_description_formatted(columns, &[])
 }
 
+/// Advertises real PostgreSQL OIDs inferred from the materialised rows so
+/// drivers apply the right result processors (e.g. `AVG` as float8 instead of
+/// opaque text). Columns with no non-NULL sample stay TEXT.
+fn result_oid(rows: &[Vec<Value>], index: usize) -> i32 {
+    for row in rows {
+        if let Some(value) = row.get(index) {
+            if !value.is_null() {
+                return value_oid(value);
+            }
+        }
+    }
+    OID_TEXT
+}
+
+fn row_description_typed(columns: &[String], rows: &[Vec<Value>], formats: &[i16]) -> Vec<u8> {
+    let mut body = Vec::new();
+    put_i16(&mut body, columns.len() as i16);
+    for (index, column) in columns.iter().enumerate() {
+        body.extend_from_slice(&cstring(column));
+        put_i32(&mut body, 0);
+        put_i16(&mut body, 0);
+        put_i32(&mut body, result_oid(rows, index));
+        put_i16(&mut body, -1);
+        put_i32(&mut body, -1);
+        put_i16(&mut body, formats.first().copied().unwrap_or(0));
+    }
+    message(b'T', &body)
+}
+
 fn row_description_formatted(columns: &[String], formats: &[i16]) -> Vec<u8> {
     let mut body = Vec::new();
     put_i16(&mut body, columns.len() as i16);
@@ -1090,6 +1119,16 @@ fn execute_statement(
                 rollback_session(session)?;
                 Ok(QueryResult::Message("ROLLBACK".to_owned()))
             }
+            // Takyonic pins one MVCC snapshot per session, so libpq savepoints
+            // are accepted but do not create nested transaction boundaries.
+            SessionCommand::Savepoint { name } => Ok(QueryResult::Message(format!("SAVEPOINT {name}"))),
+            SessionCommand::ReleaseSavepoint { name } => {
+                Ok(QueryResult::Message(format!("RELEASE {name}")))
+            }
+            SessionCommand::RollbackToSavepoint { name } => {
+                Ok(QueryResult::Message(format!("ROLLBACK TO {name}")))
+            }
+            SessionCommand::Deallocate => Ok(QueryResult::Message("DEALLOCATE".to_owned())),
         };
     }
     if session.transaction.is_some()
@@ -1119,7 +1158,7 @@ fn execute_statement(
 fn handle_simple_query(sql: &str, db: &Takyonic, session: &mut PgSession) -> Result<Vec<u8>> {
     match execute_statement(sql, &[], db, session) {
         Ok(QueryResult::Rows { columns, rows }) => {
-            let mut out = row_description(&columns);
+            let mut out = row_description_typed(&columns, &rows, &[]);
             for row in &rows {
                 out.extend_from_slice(&data_row(row));
             }
@@ -1145,6 +1184,7 @@ pub fn decode_frontend_message(
     db: &Takyonic,
     session: &mut PgSession,
 ) -> Result<Vec<u8>> {
+
     match tag {
         b'Q' => {
             let sql = String::from_utf8_lossy(&body[..body.len().saturating_sub(1)]);
@@ -1240,8 +1280,12 @@ fn handle_parse(body: &[u8], db: &Takyonic, session: &mut PgSession) -> Result<V
     if !oids.is_empty() && oids.len() < expected {
         return Err(NetError::Pg { message: "not enough declared parameter types".into() });
     }
+    // `Parse` must not validate parameter *values* — they are only known at
+    // `Bind`. Describing with placeholder NULLs would reject, for example, an
+    // INSERT into a NOT NULL column. Fall back to no columns here; `Describe`
+    // of the bound portal recomputes row shapes from the real parameters.
     let requested: Vec<Value> = vec![Value::Null; expected];
-    let columns = describe_columns(db, &sql, &requested)?;
+    let columns = describe_columns(db, &sql, &requested).unwrap_or_default();
     let statement = PreparedStatement {
         sql,
         param_oids: oids,
@@ -1380,8 +1424,9 @@ fn handle_describe(
                 out.push(b'n');
                 put_i32(&mut out, 4);
             } else {
-                out.extend_from_slice(&row_description_formatted(
+                out.extend_from_slice(&row_description_typed(
                     &portal.columns,
+                    &portal.rows,
                     &portal.result_formats,
                 ));
             }

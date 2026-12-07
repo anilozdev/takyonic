@@ -7,7 +7,7 @@ use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use takyonic_core::{QueryArena, Timestamp, Value};
+use takyonic_core::{QueryArena, RecordId, Timestamp, Value};
 use takyonic_index::FtsPostingCache;
 use takyonic_storage::{SnapshotData, StorageEngine, Transaction};
 
@@ -301,6 +301,23 @@ pub enum SessionCommand {
     Commit,
     /// `ROLLBACK [TRANSACTION|WORK]`.
     Rollback,
+    /// `SAVEPOINT name` — accepted as a no-op for single-snapshot sessions.
+    Savepoint {
+        /// Savepoint name.
+        name: String,
+    },
+    /// `RELEASE [SAVEPOINT] name`.
+    ReleaseSavepoint {
+        /// Savepoint name.
+        name: String,
+    },
+    /// `ROLLBACK TO [SAVEPOINT] name`.
+    RollbackToSavepoint {
+        /// Savepoint name.
+        name: String,
+    },
+    /// `DEALLOCATE [PREPARE] ALL|name` (accepted as a no-op).
+    Deallocate,
 }
 
 impl QueryEngine {
@@ -507,6 +524,14 @@ impl QueryEngine {
             }
             StatementKind::Commit => Some(SessionCommand::Commit),
             StatementKind::Rollback => Some(SessionCommand::Rollback),
+            StatementKind::Savepoint { name } => Some(SessionCommand::Savepoint { name: name.clone() }),
+            StatementKind::ReleaseSavepoint { name } => {
+                Some(SessionCommand::ReleaseSavepoint { name: name.clone() })
+            }
+            StatementKind::RollbackToSavepoint { name } => {
+                Some(SessionCommand::RollbackToSavepoint { name: name.clone() })
+            }
+            StatementKind::Deallocate => Some(SessionCommand::Deallocate),
             _ => None,
         };
         arena.reset();
@@ -586,11 +611,15 @@ impl QueryEngine {
                 .find(|(name, _)| name == "id")
                 .map(|(_, value)| value.clone())
                 .ok_or_else(|| QueryError::Semantic { message: "INSERT requires id".into() })?;
-            let id_text = match id_value {
-                Value::String(text) => text,
-                other => format!("{other:?}"),
+            // Match the bytecode `InsertRow` key encoding exactly: string keys
+            // are raw UTF-8, integer keys are big-endian bytes. Text keys here
+            // would miss the stored row and trip UNIQUE index validation.
+            let raw_key = match &id_value {
+                Value::String(text) => text.as_bytes().to_vec(),
+                Value::Int64(number) => number.to_be_bytes().to_vec(),
+                other => crate::planner::value_text(other).into_bytes(),
             };
-            let key = crate::catalog::record_key(*table_id, &id_text)?;
+            let key = RecordId::new(*table_id, raw_key).encode_key()?;
             let targets = target_values(row, conflict_target);
             let found = if conflict_target.iter().any(|name| name == "id") {
                 tx.get(&key)?.map(|bytes| (key.clone(), bytes))
@@ -768,8 +797,11 @@ impl QueryEngine {
     ) -> Result<QueryResult> {
         let runtime = self.runtime.clone();
         match &plan.kind {
-            PlanKind::CreateTable { meta } => {
+            PlanKind::CreateTable { meta, indexes } => {
                 self.catalog.create(&meta.name, meta.mode, meta.fields.clone())?;
+                for definition in indexes {
+                    self.catalog.create_index(definition)?;
+                }
                 Ok(QueryResult::Message(format!("created table {}", meta.name)))
             }
             PlanKind::DropTable { name } => {

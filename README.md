@@ -11,7 +11,7 @@ at the released tree, including the real-client compatibility fixes from
 modes/isolation, and the exhaustive 522-assertion corpus with vectorized-vs-row
 parity) are complete, and live external clients passed: `psql (PostgreSQL)
 17.12` Simple Query 15/15 and `psycopg 3.3.9` Extended Query 14/14. Final
-verification is **256 passed** by default and **257 passed** with
+verification is **260 passed** by default and **261 passed** with
 `--features simd`. See `Roadmap.md`, [`CHANGELOG.md`](CHANGELOG.md) and
 [`RELEASE_NOTES_v1.0.0.md`](RELEASE_NOTES_v1.0.0.md).
 
@@ -124,6 +124,14 @@ negotiation. Text-format timestamp parameters (OID `1114` / `1184`) accept
 PostgreSQL / ISO-8601 text with timezone offsets and fractional seconds.
 `EXPLAIN` returns a standard `QUERY PLAN` row set (`RowDescription` plus
 `DataRow`s), so `cursor.fetchall()` works in drivers.
+
+SQLAlchemy 2.0 is verified over `postgresql+psycopg://`: declarative
+`create_all`, `inspect()` schema/column/PK/index reflection, `MetaData.reflect`,
+unit-of-work insert/update/delete/rollback, ORM joins, aggregates and windows,
+and PostgreSQL-dialect UPSERT with `RETURNING` all pass (16/16 checks). The
+virtual `pg_catalog` covers the helper functions and relations its reflection
+queries use; result OIDs are inferred from returned values so drivers apply the
+correct result processors.
 
 DML supports `RETURNING` (`*`, column lists, aliases, and computed expressions):
 `INSERT ... RETURNING *`, `UPDATE ... RETURNING id, age AS new_age`, and
@@ -267,8 +275,8 @@ wire rows).
 | 4 | 522-assertion corpus, vectorized/row parity, `v1.0.0` sign-off | ✅ |
 
 Final verification: `cargo check --workspace`, `cargo clippy --workspace
---all-targets -- -D warnings`, `cargo test --workspace` (**256 passed** by
-default, **257 passed** with `--features simd`) and `cargo tree --workspace`
+--all-targets -- -D warnings`, `cargo test --workspace` (**260 passed** by
+default, **261 passed** with `--features simd`) and `cargo tree --workspace`
 (only the six local crates, zero third-party dependencies) all exit `0`. The
 same tree was verified live with `psql (PostgreSQL) 17.12` (15/15 Simple Query
 checks) and `psycopg 3.3.9` with bundled libpq (14/14 Extended Query checks)

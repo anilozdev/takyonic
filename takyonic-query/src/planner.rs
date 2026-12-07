@@ -44,7 +44,9 @@ pub fn default_setting(name: &str) -> Option<String> {
         "search_path" => "public, pg_catalog".to_owned(),
         // Takyonic's MVCC engine provides snapshot isolation, which PostgreSQL
         // reports as `repeatable read` via `SHOW transaction_isolation`.
-        "transaction_isolation" | "default_transaction_isolation" => "repeatable read".to_owned(),
+        "transaction_isolation"
+        | "transaction_isolation_level"
+        | "default_transaction_isolation" => "repeatable read".to_owned(),
         "default_transaction_read_only" => "off".to_owned(),
         "max_identifier_length" => "63".to_owned(),
         "application_name" => "takyonic".to_owned(),
@@ -83,7 +85,9 @@ pub(crate) fn value_text(value: &Value) -> String {
 /// Applies a PostgreSQL-style `::type` cast to a value.
 pub fn apply_cast(value: &Value, type_name: &str) -> Result<Value> {
     match type_name.to_ascii_lowercase().as_str() {
-        "text" | "varchar" | "regtype" | "regclass" | "name" => Ok(Value::String(value_text(value))),
+        "text" | "varchar" | "regtype" | "regclass" | "name" | "oid" => {
+            Ok(Value::String(value_text(value)))
+        }
         "bool" | "boolean" => Ok(Value::Bool(match value {
             Value::Null => false,
             Value::Bool(flag) => *flag,
@@ -93,6 +97,9 @@ pub fn apply_cast(value: &Value, type_name: &str) -> Result<Value> {
             _ => true,
         })),
         "int2" | "int4" | "int8" | "smallint" | "integer" | "bigint" => {
+            if value.is_null() {
+                return Ok(Value::Null);
+            }
             let number = match value {
                 Value::Int64(number) => *number,
                 Value::Float64(number) => *number as i64,
@@ -104,6 +111,9 @@ pub fn apply_cast(value: &Value, type_name: &str) -> Result<Value> {
             Ok(Value::Int64(number))
         }
         "float4" | "float8" | "real" | "double precision" | "numeric" | "decimal" => {
+            if value.is_null() {
+                return Ok(Value::Null);
+            }
             let number = match value {
                 Value::Float64(number) => *number,
                 Value::Int64(number) => *number as f64,
@@ -648,6 +658,73 @@ pub fn eval_scalar_func(name: &str, args: &[Value]) -> Result<Value> {
             };
             Ok(Value::String(chars[from..to.max(from)].iter().collect()))
         }
+        // PostgreSQL catalog helpers used by ORM reflection. `format_type`
+        // resolves a type OID to the canonical SQL name; visibility helpers
+        // answer true for the single implicit `public` schema; expression and
+        // description helpers return NULL because Takyonic stores neither
+        // default-expression text nor catalog comments.
+        "FORMAT_TYPE" => {
+            let oid = match first {
+                Value::Int64(value) => value,
+                Value::Null => return Ok(Value::Null),
+                _ => return Err(QueryError::Semantic { message: "format_type requires an OID".into() }),
+            };
+            let name = match oid {
+                16 => "boolean",
+                17 => "bytea",
+                20 => "bigint",
+                21 => "smallint",
+                23 => "integer",
+                25 => "text",
+                1043 => "character varying",
+                700 => "real",
+                701 => "double precision",
+                1114 => "timestamp without time zone",
+                1184 => "timestamp with time zone",
+                1700 => "numeric",
+                2205 => "regclass",
+                2206 => "regtype",
+                _ => "text",
+            };
+            Ok(Value::String(name.to_owned()))
+        }
+        "PG_TABLE_IS_VISIBLE"
+        | "PG_TYPE_IS_VISIBLE"
+        | "PG_COLLATION_IS_VISIBLE"
+        | "PG_INDEX_COLUMN_IS_VISIBLE" => Ok(Value::Bool(true)),
+        "PG_GET_EXPR"
+        | "PG_GET_CONSTRAINTDEF"
+        | "PG_GET_INDEXDEF"
+        | "PG_GET_VIEWDEF"
+        | "PG_GET_SERIAL_SEQUENCE"
+        | "COL_DESCRIPTION"
+        | "OBJ_DESCRIPTION"
+        | "JSON_BUILD_OBJECT"
+        | "MIN"
+        | "MAX"
+        | "BOOL_AND" => Ok(Value::Null),
+        // `unnest(indkey)` and `generate_subscripts(...)` feed SQLAlchemy's
+        // index-column reflection subqueries; expose the first key position.
+        "UNNEST" => Ok(match first {
+            Value::String(text) => text
+                .split_whitespace()
+                .next()
+                .and_then(|item| item.parse::<i64>().ok())
+                .map(Value::Int64)
+                .unwrap_or(Value::Null),
+            other => other,
+        }),
+        "GENERATE_SUBSCRIPTS" => Ok(Value::Int64(1)),
+        "CURRENT_SETTING" => Ok(Value::String(match first {
+            Value::String(name) if name.eq_ignore_ascii_case("standard_conforming_strings") => {
+                "on".to_owned()
+            }
+            Value::String(name) => name.clone(),
+            _ => String::new(),
+        })),
+        // SQLAlchemy consumes `array_agg` as an iterable; an empty text value
+        // gives it a zero-length sequence for Takyonic's implicit indexes.
+        "ARRAY_AGG" => Ok(Value::String(String::new())),
         _ => Err(QueryError::Semantic {
             message: format!("unknown scalar function {name}"),
         }),
@@ -1171,6 +1248,8 @@ pub enum PlanKind {
     CreateTable {
         /// Persisted table metadata.
         meta: TableMeta,
+        /// Implicit indexes from `PRIMARY KEY` / `UNIQUE` table constraints.
+        indexes: Vec<IndexDefinition>,
     },
     /// Drop a table.
     DropTable {
@@ -1489,7 +1568,26 @@ impl Planner {
     fn plan_kind(&self, ast: &Ast<'_>, kind: &crate::ast::StatementKind) -> Result<PhysicalPlan> {
         use crate::ast::StatementKind as K;
         match kind {
-            K::CreateTable { name, mode, fields, if_not_exists } => {
+            // libpq savepoint statements are transaction control only; the
+            // wire layer intercepts them, but the planner must stay exhaustive
+            // for embedded callers that plan them directly.
+            K::Savepoint { name }
+            | K::ReleaseSavepoint { name }
+            | K::RollbackToSavepoint { name } => Ok(PhysicalPlan {
+                description: format!("Savepoint({name})"),
+                cost: trivial_cost(),
+                kind: PlanKind::Noop {
+                    message: format!("savepoint {name}"),
+                },
+            }),
+            K::Deallocate => Ok(PhysicalPlan {
+                description: "Deallocate".to_owned(),
+                cost: trivial_cost(),
+                kind: PlanKind::Noop {
+                    message: "deallocate all".to_owned(),
+                },
+            }),
+            K::CreateTable { name, mode, fields, primary_key, uniques, if_not_exists } => {
                 let defs = ast.list(*fields)?;
                 let mut schema = Vec::with_capacity(defs.len());
                 for field in defs {
@@ -1513,12 +1611,40 @@ impl Planner {
                         message: format!("table '{name}' already exists"),
                     });
                 }
+                let table_name = normalize_name(name);
                 let meta = TableMeta {
                     id: TableId::new(self.catalog.peek_next_id()?),
-                    name: crate::catalog::normalize_name(name),
+                    name: table_name.clone(),
                     mode: *mode,
                     fields: schema,
                 };
+                let make_index = |columns: Vec<String>, prefix: &str, suffix: String| IndexDefinition {
+                    name: format!("{prefix}_{}_{suffix}", table_name),
+                    table: table_name.clone(),
+                    table_id: meta.id,
+                    kind: crate::ast::IndexKind::Secondary,
+                    columns,
+                    unique: true,
+                    metric: None,
+                    dims: None,
+                };
+                let mut indexes = Vec::new();
+                if let Some(columns) = primary_key {
+                    let columns = ast.list(*columns)?.to_vec();
+                    indexes.push(make_index(
+                        columns.clone(),
+                        "pk",
+                        columns.join("_"),
+                    ));
+                }
+                for (position, columns) in ast.list(*uniques)?.iter().enumerate() {
+                    let columns = ast.list(*columns)?.to_vec();
+                    indexes.push(make_index(
+                        columns.clone(),
+                        "uq",
+                        format!("{position}_{}", columns.join("_")),
+                    ));
+                }
                 Ok(PhysicalPlan {
                     description: format!("CreateTable({})", meta.name),
                     cost: PlanCost {
@@ -1526,7 +1652,7 @@ impl Planner {
                         cpu_cost: 1.0,
                         estimated_rows: 0.0,
                     },
-                    kind: PlanKind::CreateTable { meta },
+                    kind: PlanKind::CreateTable { meta, indexes },
                 })
             }
             K::DropTable { name, if_exists } => {

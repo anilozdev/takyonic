@@ -5,6 +5,27 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed — SQLAlchemy 2.0 ORM compatibility
+- Parse now accepts SQLAlchemy-style DDL (`SERIAL`, `INTEGER`, `VARCHAR`,
+  `DOUBLE PRECISION`, inline `PRIMARY KEY (...)` / `UNIQUE (...)`), PostgreSQL
+  `CAST(expr AS type)`, `ANY (ARRAY[...])`, `IS TRUE/FALSE`, quoted aliases and
+  derived-table `AS` aliases, multi-word `SHOW`, and libpq savepoint /
+  `DEALLOCATE ALL` session commands.
+- Extended the virtual `pg_catalog` with `pg_attrdef`, `pg_description`,
+  `pg_sequence`, `pg_collation`, `pg_am`, `pg_opclass`, `pg_constraint`,
+  `pg_tablespace` and `pg_inherits`, plus catalog helper functions
+  (`format_type`, `pg_table_is_visible`, `pg_get_expr`, `col_description`,
+  `json_build_object`, `array_agg`, `current_setting`, …) used by reflection.
+- `Parse` no longer validates parameter values; `Bind` supplies them later.
+- `INSERT ... ON CONFLICT` now uses the same key encoding as ordinary INSERTs,
+  so integer primary keys resolve instead of tripping UNIQUE validation.
+- Result `RowDescription` advertises real OIDs inferred from returned values.
+- Verified live with SQLAlchemy 2.1.10 + psycopg 3.3.9 (`postgresql+psycopg`):
+  all 16 reflection and ORM checks passed; workspace tests 260 default /
+  261 `--features simd`.
+
 ## [1.0.0] - 2026-12-07
 
 This tag includes the real-client compatibility fixes from `d9b3b48`; every
@@ -134,8 +155,8 @@ crates (`takyonic-core`, `takyonic-storage`, `takyonic-index`, `takyonic-query`,
   `timeseries`) with `default / --features simd` release tables, JSON output
   and `--quick` CI mode.
 - Full verification: `cargo check --workspace`, `cargo clippy --workspace
-  --all-targets -- -D warnings`, and `cargo test --workspace` (**256 passed**
-  default / **257 passed** `--features simd`) pass in both configurations;
+  --all-targets -- -D warnings`, and `cargo test --workspace` (**260 passed**
+  default / **261 passed** `--features simd`) pass in both configurations;
   `cargo tree --workspace` lists only the six local crates with zero
   third-party dependencies.
 - Live external client verification against a release server (`--features
