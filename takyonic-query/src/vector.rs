@@ -1475,6 +1475,23 @@ pub fn window_table(
 ) -> Result<Vec<Vec<Value>>> {
     let mut evaluator = VectorWindowEvaluator::default();
     let rows = evaluator.evaluate(table, specs, base_columns, spec_columns)?;
+    // `base_columns` also carries hidden `OVER (...)` keys; project them away
+    // so the wire result has exactly the declared output columns.
+    let rows = rows
+        .into_iter()
+        .map(|row| {
+            columns
+                .iter()
+                .map(|name| {
+                    base_columns
+                        .iter()
+                        .position(|column| column == name)
+                        .and_then(|position| row.get(position).cloned())
+                        .unwrap_or(Value::Null)
+                })
+                .collect()
+        })
+        .collect();
     Ok(finish_rows(rows, columns, order_by, limit, offset))
 }
 

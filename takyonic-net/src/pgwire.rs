@@ -17,6 +17,11 @@ use crate::error::{NetError, Result};
 
 /// PostgreSQL protocol version 3.0.
 pub const PG_VERSION_3: u32 = 196_608;
+/// Frontend `SSLRequest` code. The v3 handshake requires a single `N` byte
+/// when SSL is unavailable; libpq-based drivers abort on an ErrorResponse.
+const PG_SSL_REQUEST: u32 = 80_877_103;
+/// Frontend `GSSENCRequest` code, answered with a single `N` byte.
+const PG_GSSENC_REQUEST: u32 = 80_877_104;
 /// TEXT type OID used for simple-query projected columns.
 pub const PG_TEXT_OID: i32 = 25;
 /// Maximum accepted PostgreSQL frontend message body (16 MiB). Declared
@@ -247,12 +252,28 @@ fn read_exact(stream: &mut TcpStream, len: usize) -> Result<Vec<u8>> {
 }
 
 fn startup_ok(stream: &mut TcpStream) -> Result<()> {
-    let len = get_i32(&read_exact(stream, 4)?)? as usize;
-    if !(8..=1024 * 1024).contains(&len) {
-        return Err(NetError::Pg { message: "invalid startup length".into() });
-    }
-    let body = read_exact(stream, len - 4)?;
-    if get_i32(&body[..4])? as u32 != PG_VERSION_3 {
+    // libpq and its bindings (psycopg, psql, JDBC, ...) probe encryption
+    // before sending the real StartupMessage. PostgreSQL answers each probe
+    // with one bare `N` byte; returning an ErrorResponse here aborts the
+    // connection during the SSL exchange.
+    let code = loop {
+        let len = get_i32(&read_exact(stream, 4)?)? as usize;
+        if !(8..=1024 * 1024).contains(&len) {
+            return Err(NetError::Pg { message: "invalid startup length".into() });
+        }
+        let body = read_exact(stream, len - 4)?;
+        let code = get_i32(&body[..4])? as u32;
+        if code == PG_SSL_REQUEST || code == PG_GSSENC_REQUEST {
+            if len != 8 {
+                return Err(NetError::Pg { message: "invalid encryption request length".into() });
+            }
+            stream.write_all(b"N")?;
+            stream.flush()?;
+            continue;
+        }
+        break code;
+    };
+    if code != PG_VERSION_3 {
         return Err(NetError::Pg { message: "unsupported protocol version".into() });
     }
     let mut auth = Vec::new();
@@ -323,6 +344,106 @@ fn decimal_digits(value: &Decimal) -> (i128, u8) {
     (mantissa, scale)
 }
 
+/// Proleptic Gregorian civil date to days since 1970-01-01 (Howard
+/// Hinnant's `days_from_civil`), using only checked integer arithmetic.
+fn days_from_civil(year: i64, month: i64, day: i64) -> Option<i64> {
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days_in_month = match month {
+        2 => if leap { 29 } else { 28 },
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if day > days_in_month {
+        return None;
+    }
+    let shifted = year - i64::from(month <= 2);
+    let era = if shifted >= 0 { shifted } else { shifted - 399 } / 400;
+    let year_of_era = shifted - era * 400;
+    let shifted_month = month + if month > 2 { -3 } else { 9 };
+    let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era.checked_mul(146_097)?.checked_add(day_of_era)?.checked_sub(719_468)
+}
+
+/// Parses PostgreSQL/ISO-8601 timestamp text (the format libpq-based drivers
+/// send for OID 1114/1184) into Unix nanoseconds. A bare integer is still
+/// accepted as legacy nanoseconds for backwards compatibility.
+fn timestamp_text_to_nanos(text: &str) -> Option<i64> {
+    let text = text.trim();
+    if let Ok(nanos) = text.parse::<i64>() {
+        return Some(nanos);
+    }
+    let date = text.get(..10)?;
+    if date.as_bytes().get(4) != Some(&b'-') || date.as_bytes().get(7) != Some(&b'-') {
+        return None;
+    }
+    let year: i64 = date.get(..4)?.parse().ok()?;
+    let month: i64 = date.get(5..7)?.parse().ok()?;
+    let day: i64 = date.get(8..10)?.parse().ok()?;
+    let rest = text.get(10..)?;
+    let rest = rest.strip_prefix('T').or_else(|| rest.strip_prefix(' '))?;
+    let clock = rest.get(..8)?;
+    if clock.as_bytes().get(2) != Some(&b':') || clock.as_bytes().get(5) != Some(&b':') {
+        return None;
+    }
+    let hour: i64 = clock.get(..2)?.parse().ok()?;
+    let minute: i64 = clock.get(3..5)?.parse().ok()?;
+    let second: i64 = clock.get(6..8)?.parse().ok()?;
+    if hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+
+    let mut position = 8;
+    let mut fraction = 0_i64;
+    if rest.as_bytes().get(position) == Some(&b'.') {
+        position += 1;
+        let start = position;
+        while rest.as_bytes().get(position).is_some_and(|byte| byte.is_ascii_digit()) {
+            position += 1;
+        }
+        if position == start {
+            return None;
+        }
+        let digits = &rest[start..position];
+        let width = digits.len().min(9);
+        let value: i64 = digits.get(..width)?.parse().ok()?;
+        fraction = value.checked_mul(10_i64.pow((9 - width) as u32))?;
+    }
+
+    let zone = rest.get(position..)?;
+    let offset_seconds = if zone.is_empty() || zone == "Z" || zone == "z" {
+        0
+    } else {
+        let (sign, body) = match zone.as_bytes().first()? {
+            b'+' => (1_i64, zone.get(1..)?),
+            b'-' => (-1_i64, zone.get(1..)?),
+            _ => return None,
+        };
+        let (hours, minutes) = if let Some(colon) = body.find(':') {
+            (body.get(..colon)?.parse::<i64>().ok()?, body.get(colon + 1..)?.parse::<i64>().ok()?)
+        } else if body.len() == 4 {
+            (body.get(..2)?.parse().ok()?, body.get(2..)?.parse().ok()?)
+        } else if body.len() == 2 {
+            (body.parse().ok()?, 0)
+        } else {
+            return None;
+        };
+        if hours > 23 || minutes > 59 {
+            return None;
+        }
+        sign * (hours.checked_mul(3_600)?.checked_add(minutes.checked_mul(60)?)?)
+    };
+
+    let days = days_from_civil(year, month, day)?;
+    let seconds = days.checked_mul(86_400)?
+        .checked_add(hour.checked_mul(3_600)?.checked_add(minute.checked_mul(60)?)?.checked_add(second)?)?
+        .checked_sub(offset_seconds)?;
+    seconds.checked_mul(1_000_000_000)?.checked_add(fraction)
+}
+
 fn text_to_value(bytes: &[u8], oid: i32) -> Result<Value> {
     let text = std::str::from_utf8(bytes).map_err(|_| NetError::Pg {
         message: "parameter is not valid UTF-8".into(),
@@ -348,9 +469,9 @@ fn text_to_value(bytes: &[u8], oid: i32) -> Result<Value> {
         return decimal_from_text(text).map(Value::Decimal);
     }
     if matches!(oid, OID_TIMESTAMP | OID_TIMESTAMPTZ) {
-        return text.parse::<i64>()
+        return timestamp_text_to_nanos(text)
             .map(|nanos| Value::Timestamp(Timestamp::from_nanos(nanos)))
-            .map_err(|_| NetError::Pg { message: "invalid timestamp parameter".into() });
+            .ok_or_else(|| NetError::Pg { message: "invalid timestamp parameter".into() });
     }
     if oid == OID_BYTEA {
         return Ok(Value::Bytes(bytes.to_vec()));
@@ -1446,6 +1567,33 @@ mod tests {
         }
         assert_eq!(decode_param(b"7", 0, 0)?, Value::Int64(7));
         assert_eq!(decode_param(b"hello", 0, 0)?, Value::String("hello".to_owned()));
+        Ok(())
+    }
+
+    #[test]
+    fn timestamp_text_parameters_follow_postgres_format() -> Result<()> {
+        assert_eq!(timestamp_text_to_nanos("1970-01-01 00:00:00"), Some(0));
+        assert_eq!(timestamp_text_to_nanos("2000-01-01T00:00:00Z"), Some(PG_EPOCH_NANOS));
+        assert_eq!(
+            timestamp_text_to_nanos("2000-01-01T00:00:00.123456+01:00"),
+            Some(PG_EPOCH_NANOS + 123_456_000 - 3_600_000_000_000)
+        );
+        assert_eq!(timestamp_text_to_nanos("2024-02-29T00:00:00.9"), Some(1_709_164_800_000_000_000 + 900_000_000));
+        assert_eq!(timestamp_text_to_nanos("12345"), Some(12_345)); // legacy raw nanos
+        for invalid in [
+            "not-a-date",
+            "2026-13-01T00:00:00",
+            "2026-02-30T00:00:00",
+            "2026-01-01T25:00:00",
+            "2026-01-01",
+            "2026-01-01T00:00:00+99:00",
+        ] {
+            assert_eq!(timestamp_text_to_nanos(invalid), None, "accepted invalid timestamp {invalid}");
+        }
+        assert_eq!(
+            decode_param(b"2000-01-01T00:00:00Z", OID_TIMESTAMP, 0)?,
+            Value::Timestamp(Timestamp::from_nanos(PG_EPOCH_NANOS))
+        );
         Ok(())
     }
 

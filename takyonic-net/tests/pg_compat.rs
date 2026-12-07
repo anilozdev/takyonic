@@ -286,3 +286,83 @@ fn extended_query_returning() -> Result<(), Box<dyn Error>> {
     fs::remove_dir_all(&dir)?;
     Ok(())
 }
+
+/// Drivers fetch `EXPLAIN` output as a `QUERY PLAN` result set; a bare
+/// CommandComplete makes `cursor.fetchall()` fail in libpq bindings.
+#[test]
+fn explain_emits_query_plan_rows() -> Result<(), Box<dyn Error>> {
+    let dir = temp()?;
+    let db = Takyonic::open(&dir)?;
+    db.execute("CREATE TABLE users FLEXIBLE (id STRING, name STRING)")?;
+    let mut server = PgServer::bind(
+        PgConfig {
+            address: "127.0.0.1:0".into(),
+            timeout: Duration::from_secs(5),
+        },
+        db,
+    )?;
+    let address = server.address()?;
+    server.start()?;
+    let mut client = Client::connect(address)?;
+
+    let messages = client.simple("EXPLAIN SELECT * FROM users")?;
+    assert!(
+        messages.iter().any(|m| m.tag == b'T' && m.body.windows(11).any(|w| w == b"QUERY PLAN\0")),
+        "expected RowDescription for QUERY PLAN: {messages:?}"
+    );
+    assert_eq!(messages.iter().filter(|m| m.tag == b'D').count(), 1);
+
+    drop(client);
+    server.shutdown();
+    server.join()?;
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// libpq-based clients (psql, psycopg, JDBC) probe SSL and GSS encryption
+/// before the real startup packet. Each probe must receive a single `N`
+/// byte, never an ErrorResponse, or the connection fails during handshake.
+#[test]
+fn startup_answers_ssl_and_gssenc_probes_with_n() -> Result<(), Box<dyn Error>> {
+    let dir = temp()?;
+    let db = Takyonic::open(&dir)?;
+    let mut server = PgServer::bind(
+        PgConfig {
+            address: "127.0.0.1:0".into(),
+            timeout: Duration::from_secs(5),
+        },
+        db,
+    )?;
+    let address = server.address()?;
+    server.start()?;
+
+    let mut stream = TcpStream::connect(address)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    for code in [80_877_103_i32, 80_877_104_i32] {
+        stream.write_all(&8_i32.to_be_bytes())?;
+        stream.write_all(&code.to_be_bytes())?;
+        stream.flush()?;
+        let mut reply = [0_u8; 1];
+        stream.read_exact(&mut reply)?;
+        assert_eq!(reply[0], b'N', "encryption probe {code} must be declined with N");
+    }
+
+    let mut startup = Vec::new();
+    startup.extend_from_slice(&196_608_i32.to_be_bytes());
+    startup.extend_from_slice(b"user\0postgres\0database\0takyonic\0\0");
+    let mut packet = ((startup.len() + 4) as i32).to_be_bytes().to_vec();
+    packet.extend_from_slice(&startup);
+    stream.write_all(&packet)?;
+    stream.flush()?;
+
+    let mut client = Client { stream };
+    let ready = client.until(b'Z')?;
+    assert_eq!(ready.last().map(|m| m.tag), Some(b'Z'));
+    assert!(ready.iter().any(|m| m.tag == b'R'), "expected AuthenticationOk");
+
+    drop(client);
+    server.shutdown();
+    server.join()?;
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}

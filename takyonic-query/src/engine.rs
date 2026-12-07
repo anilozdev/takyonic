@@ -784,7 +784,14 @@ impl QueryEngine {
                     stats.fields.len()
                 )))
             }
-            PlanKind::Explain { inner } => Ok(QueryResult::Message(inner.description.clone())),
+            PlanKind::Explain { inner } => Ok(QueryResult::Rows {
+                columns: vec!["QUERY PLAN".to_owned()],
+                rows: inner
+                    .description
+                    .lines()
+                    .map(|line| vec![Value::String(line.to_owned())])
+                    .collect(),
+            }),
             PlanKind::CreateIndex { definition } => {
                 self.catalog.create_index(definition)?;
                 Ok(QueryResult::Message(format!("created index {}", definition.name)))
@@ -1060,6 +1067,75 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert!(db.explain("SELECT * FROM t")?.starts_with("FullTableScan"));
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn group_by_over_cte_and_derived_table() -> Result<()> {
+        let dir = std::env::temp_dir()
+            .join(format!("takyonic-query-cte-group-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = QueryEngine::open(&dir)?;
+        db.execute("CREATE TABLE events FLEXIBLE (id STRING, ts INT, value INT, grp STRING)")?;
+        for (id, value, grp) in [("a", 10, "x"), ("b", 20, "x"), ("c", 30, "y")] {
+            db.execute(&format!(
+                "INSERT INTO events (id, ts, value, grp) VALUES ('{id}', 0, {value}, '{grp}')"
+            ))?;
+        }
+        let QueryResult::Rows { columns, rows } = db.execute(
+            "WITH b AS (SELECT grp, value FROM events) \
+             SELECT grp, COUNT(*) AS n, SUM(value) AS total FROM b GROUP BY grp ORDER BY grp",
+        )? else {
+            return Err("expected CTE aggregate rows".into());
+        };
+        assert_eq!(columns, vec!["grp".to_owned(), "n".to_owned(), "total".to_owned()]);
+        assert_eq!(rows.len(), 2, "GROUP BY was dropped over a CTE: {rows:?}");
+        assert_eq!(rows[0][1], Value::Int64(2));
+        assert_eq!(rows[0][2], Value::Float64(30.0));
+        assert_eq!(rows[1][1], Value::Int64(1));
+        assert_eq!(rows[1][2], Value::Float64(30.0));
+
+        let QueryResult::Rows { columns, rows } = db.execute(
+            "SELECT grp, COUNT(*) AS n FROM (SELECT grp FROM events) d \
+             GROUP BY grp ORDER BY grp",
+        )? else {
+            return Err("expected derived-table aggregate rows".into());
+        };
+        assert_eq!(columns, vec!["grp".to_owned(), "n".to_owned()]);
+        assert_eq!(rows.len(), 2, "GROUP BY was dropped over a derived table: {rows:?}");
+        assert_eq!(rows[0][1], Value::Int64(2));
+        assert_eq!(rows[1][1], Value::Int64(1));
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn window_keys_are_visible_when_not_projected() -> Result<()> {
+        let sql = "SELECT id, ROW_NUMBER() OVER (PARTITION BY grp ORDER BY v DESC) AS rn \
+                   FROM w ORDER BY id";
+        for vectorized in [true, false] {
+            let dir = std::env::temp_dir().join(format!(
+                "takyonic-query-window-key-{vectorized}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            let db = QueryEngine::open(&dir)?.with_vectorization(vectorized);
+            db.execute("CREATE TABLE w FLEXIBLE (id STRING, grp STRING, v INT)")?;
+            for (id, grp, v) in [("a", "x", 10), ("b", "x", 20), ("c", "y", 30)] {
+                db.execute(&format!(
+                    "INSERT INTO w (id, grp, v) VALUES ('{id}', '{grp}', {v})"
+                ))?;
+            }
+            let QueryResult::Rows { columns, rows } = db.execute(sql)? else {
+                return Err("expected window rows".into());
+            };
+            assert_eq!(columns, vec!["id".to_owned(), "rn".to_owned()]);
+            assert_eq!(rows.len(), 3, "hidden window keys changed the row count: {rows:?}");
+            assert_eq!(rows[0][1], Value::Int64(2));
+            assert_eq!(rows[1][1], Value::Int64(1));
+            assert_eq!(rows[2][1], Value::Int64(1));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
         Ok(())
     }
 }

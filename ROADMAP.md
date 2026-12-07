@@ -255,3 +255,22 @@ PostgreSQL compatibility corpus passing in full. Waves 1–4 are complete and th
 | 3 | Isolation levels, SQLSTATEs, Hermitage concurrency, SHOW | +12 |
 | 4 | Boundaries, multi-joins, windows/parity, DML stress | +351 |
 | **Total** | **Simple + Extended Query, vectorized + row VM parity** | **522** |
+
+### Post-release real-client verification
+
+* [x] Live release server (`--features simd`) exercised with real external clients:
+  `psql (PostgreSQL) 17.12` (15/15 Simple Query checks) and `psycopg 3.3.9`
+  with bundled libpq (14/14 Extended Query checks) on non-default ports.
+* [x] Driver handshake fixes: `SSLRequest`/`GSSENCRequest` answered with a
+  single `N` byte instead of an `ErrorResponse`.
+* [x] Parameter fix: text-format OID `1114`/`1184` timestamps parsed from
+  PostgreSQL/ISO-8601 calendar text, with legacy raw nanoseconds retained.
+* [x] Result-shape fix: `EXPLAIN` emits `QUERY PLAN` rows so driver
+  `fetchall()` calls succeed.
+* [x] SQL semantics fixes: `GROUP BY`/`HAVING` over CTEs, derived tables and
+  virtual catalogs; hidden `OVER (...)` keys decoded without leaking into the
+  result in either executor.
+* [x] MVCC fix: committed tombstones mask older SSTable versions in prefix and
+  bounded range scans, making `DELETE`/`TRUNCATE` durable across flushes.
+* [x] Regression tests added for each fix; default and `simd` check, clippy,
+  test, and `cargo tree` verification re-run after the fixes.

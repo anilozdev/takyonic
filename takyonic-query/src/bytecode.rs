@@ -257,6 +257,12 @@ pub enum Op {
         /// Predicate evaluated against each output row's columns and values.
         expr: ScalarExpr,
     },
+    /// Keeps only the named columns on emitted rows. Window plans decode
+    /// hidden columns for `OVER (...)` keys and drop them before output.
+    ProjectOutput {
+        /// Columns to keep, in output order.
+        columns: Vec<String>,
+    },
     /// Sorts emitted rows by a named column.
     Sort {
         /// Column to sort by.
@@ -423,6 +429,9 @@ impl Compiler {
                 compiler.code.extend(inner);
                 compiler.emit(Op::WindowEval {
                     specs: specs.clone(),
+                });
+                compiler.emit(Op::ProjectOutput {
+                    columns: columns.clone(),
                 });
                 // Stable sorts are applied least-significant key first, just
                 // as in `compile_select`, so multi-column outer ORDER BY works

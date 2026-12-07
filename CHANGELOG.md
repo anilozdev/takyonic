@@ -5,6 +5,28 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed — real PostgreSQL client verification
+- `SSLRequest` and `GSSENCRequest` startup probes are answered with a bare `N`
+  byte; libpq-based clients (`psql`, `psycopg`, JDBC) previously aborted the
+  handshake because an `ErrorResponse` was sent during the SSL exchange.
+- Text-format timestamp parameters (OID `1114`/`1184`) now parse PostgreSQL /
+  ISO-8601 text such as `2026-12-07T12:34:56.123456+01:00` as well as the
+  legacy raw-nanosecond integer form.
+- `EXPLAIN` now emits a one-column `QUERY PLAN` result set instead of only a
+  `CommandComplete`, so `cursor.fetchall()` works in real drivers.
+- `GROUP BY` and `HAVING` are honoured for CTE, derived-table and virtual
+  catalog sources instead of being silently discarded.
+- Window `PARTITION BY` / `ORDER BY` keys that are not in the SELECT list are
+  decoded as hidden columns and removed from the final result, so ranking is
+  correct without extra output columns in both row and vectorized executors.
+
+### Fixed — storage
+- Committed tombstones are retained during version resolution in prefix and
+  bounded range scans, so deletes and `TRUNCATE` no longer resurrect older
+  versions from earlier SSTables.
+
 ## [1.0.0] - 2026-12-07
 
 First stable release of the Takyonic hybrid database engine: six pure-`std`
@@ -85,7 +107,9 @@ crates (`takyonic-core`, `takyonic-storage`, `takyonic-index`, `takyonic-query`,
 - PostgreSQL v3 `pgwire` Simple & Extended Query: `Parse`/`Bind`/`Describe`/
   `Execute`/`Sync`, parameter OIDs, NULLs, portals and `PortalSuspended`,
   pipelined error recovery, `PostgreSQL 16.0 (Takyonic 1.0.0)` handshake and
-  `takyonic-1.0.0` ParameterStatus.
+  `takyonic-1.0.0` ParameterStatus. `SSLRequest`/`GSSENCRequest` probes are
+  declined with a single `N` byte so libpq-based clients (`psql`, `psycopg`)
+  complete the handshake.
 - Explicit session transactions (`BEGIN`/`START TRANSACTION`/`COMMIT`/
   `ROLLBACK`) with `ISOLATION LEVEL` and `READ ONLY|WRITE` modes, `I`/`T`/`E`
   ReadyForQuery status, disconnect rollback, SQLSTATE `40001`

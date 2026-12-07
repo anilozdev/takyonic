@@ -67,6 +67,36 @@ fn end_to_end_persistence_survives_drop_and_reopen() -> BoxResult<()> {
     Ok(())
 }
 
+/// A committed tombstone in a newer SSTable must mask an older committed
+/// version in an earlier SSTable during both prefix and bounded range scans.
+#[test]
+fn committed_tombstone_masks_older_sstable_version() -> BoxResult<()> {
+    let dir = temp_dir("tombstone-mask");
+    let engine = StorageEngine::open(&dir)?;
+    let mut put = engine.begin_read_write();
+    put.put(b"u:1".to_vec(), b"alice".to_vec())?;
+    put.put(b"u:2".to_vec(), b"bob".to_vec())?;
+    put.commit()?;
+    engine.flush()?;
+
+    let mut delete = engine.begin_read_write();
+    delete.delete(b"u:1".to_vec())?;
+    delete.commit()?;
+    engine.flush()?;
+
+    let reader = engine.begin_read_only();
+    assert_eq!(reader.get(b"u:1")?, None);
+    let by_prefix = reader.prefix_scan(b"u:", 10)?;
+    assert_eq!(by_prefix.len(), 1, "deleted key reappeared in prefix scan: {by_prefix:?}");
+    assert_eq!(by_prefix[0].key, b"u:2");
+    let by_range = reader.range_scan(b"u:", b"u;", 10)?;
+    assert_eq!(by_range.len(), 1, "deleted key reappeared in range scan: {by_range:?}");
+    assert_eq!(by_range[0].key, b"u:2");
+    reader.rollback()?;
+    cleanup(&dir);
+    Ok(())
+}
+
 #[test]
 fn snapshot_reads_stay_consistent_across_flush_and_compaction() -> BoxResult<()> {
     let dir = temp_dir("snapshot");

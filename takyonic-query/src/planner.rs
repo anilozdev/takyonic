@@ -1802,6 +1802,11 @@ impl Planner {
                         Some(expr) => Some(self.scalar(ast, *expr)?),
                         None => None,
                     };
+                    let group_names = ast.list(*group_by)?.to_vec();
+                    let having = match having {
+                        Some(expr) => Some(self.scalar(ast, *expr)?),
+                        None => None,
+                    };
                     let order_by = ast.list(*order_by)?.to_vec();
                     let limit = match limit {
                         Some(expr) => Some(self.bound_value(ast, *expr)?),
@@ -1838,8 +1843,8 @@ impl Planner {
                             scan,
                             projections,
                             filter,
-                            group_by: Vec::new(),
-                            having: None,
+                            group_by: group_names,
+                            having,
                             order_by,
                             limit,
                             offset,
@@ -1849,6 +1854,11 @@ impl Planner {
                 if self.cte_names.borrow().contains(&source_name) {
                     let projections = self.projections(ast, *projections)?;
                     let filter = match filter {
+                        Some(expr) => Some(self.scalar(ast, *expr)?),
+                        None => None,
+                    };
+                    let group_names = ast.list(*group_by)?.to_vec();
+                    let having = match having {
                         Some(expr) => Some(self.scalar(ast, *expr)?),
                         None => None,
                     };
@@ -1871,8 +1881,8 @@ impl Planner {
                             scan: ScanPlan::Cte { name: source_name },
                             projections,
                             filter,
-                            group_by: Vec::new(),
-                            having: None,
+                            group_by: group_names,
+                            having,
                             order_by,
                             limit,
                             offset,
@@ -1904,7 +1914,7 @@ impl Planner {
                             },
                             projections,
                             filter,
-                            group_by: Vec::new(),
+                            group_by: ast.list(*group_by)?.to_vec(),
                             having: match having {
                                 Some(expr) => Some(self.scalar(ast, *expr)?),
                                 None => None,
@@ -2001,6 +2011,45 @@ impl Planner {
                     None => None,
                 };
                 let specs = window_specs(&projections);
+                // `OVER (...)` keys and arguments frequently reference columns
+                // that are not in the SELECT list. Decode them as extra input
+                // columns so the window evaluator can see real values; the
+                // declared output columns below still hide them.
+                let mut window_projections = projections.clone();
+                let mut needed = Vec::new();
+                for spec in &specs {
+                    if let Some(arg) = &spec.arg {
+                        needed.push(arg.clone());
+                    }
+                    for name in &spec.partition_by {
+                        needed.push(name.clone());
+                    }
+                    for (name, _, _) in &spec.order_by {
+                        needed.push(name.clone());
+                    }
+                }
+                for name in needed {
+                    if !window_projections
+                        .iter()
+                        .any(|projection| projection.alias.as_deref() == Some(name.as_str()))
+                    {
+                        window_projections.push(Projection {
+                            expr: Some(ScalarExpr::Field(vec![name.clone()])),
+                            alias: Some(name),
+                        });
+                    }
+                }
+                let output_columns = projections
+                    .iter()
+                    .map(|projection| {
+                        projection.alias.clone().unwrap_or_else(|| match &projection.expr {
+                            Some(ScalarExpr::Field(path)) => path.last().cloned().unwrap_or_else(|| "?column?".to_owned()),
+                            Some(ScalarExpr::TimeBucket { .. }) => "time_bucket".to_owned(),
+                            Some(ScalarExpr::Window { alias, .. }) => alias.clone(),
+                            _ => "?column?".to_owned(),
+                        })
+                    })
+                    .collect::<Vec<_>>();
                 let mut description = describe_scan(&scan, cost);
                 if let Some((field, low, high)) = &bounds {
                     description.push_str(&format!(
@@ -2033,7 +2082,7 @@ impl Planner {
                             },
                         )
                     } else {
-                        vector_window(&projections, &specs, filter.as_ref()).map(
+                        vector_window(&window_projections, &specs, filter.as_ref()).map(
                             |(columns, base_columns, spec_columns, predicate)| {
                                 description = format!("VectorWindowEval -> {description}");
                                 PlanKind::VectorWindow {
@@ -2047,17 +2096,7 @@ impl Planner {
                                     order_by: order_terms.clone(),
                                     limit: limit_value,
                                     offset: offset_value,
-                                    columns_out: projections
-                                        .iter()
-                                        .map(|projection| {
-                                            projection.alias.clone().unwrap_or_else(|| match &projection.expr {
-                                                Some(ScalarExpr::Field(path)) => path.last().cloned().unwrap_or_else(|| "?column?".to_owned()),
-                                                Some(ScalarExpr::TimeBucket { .. }) => "time_bucket".to_owned(),
-                                                Some(ScalarExpr::Window { alias, .. }) => alias.clone(),
-                                                _ => "?column?".to_owned(),
-                                            })
-                                        })
-                                        .collect(),
+                                    columns_out: output_columns.clone(),
                                 }
                             },
                         )
@@ -2085,26 +2124,14 @@ impl Planner {
                         offset: offset_value,
                     }
                 } else {
-                    let columns = projections
-                        .iter()
-                        .map(|projection| {
-                            projection.alias.clone().unwrap_or_else(|| {
-                                match &projection.expr {
-                                    Some(ScalarExpr::Field(path)) => path.last().cloned().unwrap_or_else(|| "?column?".to_owned()),
-                                    Some(ScalarExpr::TimeBucket { .. }) => "time_bucket".to_owned(),
-                                    Some(ScalarExpr::Window { alias, .. }) => alias.clone(),
-                                    _ => "?column?".to_owned(),
-                                }
-                            })
-                        })
-                        .collect();
+                    let columns = output_columns;
                     let input = PhysicalPlan {
                         kind: PlanKind::Select {
                             distinct: false,
                             defaults: Vec::new(),
                             table_id: meta.id,
                             scan: scan.clone(),
-                            projections,
+                            projections: window_projections,
                             filter,
                             group_by: group_names,
                             having: None,

@@ -1012,6 +1012,10 @@ truncation, trailing bytes, and checksum mismatches are rejected with an
 #### PostgreSQL v3 wire flow (implemented in Phase 5)
 
 ```text
+client -> SSLRequest          [len i32][80877103]     (optional libpq probe)
+server -> 'N'                 [single byte: SSL unavailable]
+client -> GSSENCRequest       [len i32][80877104]     (optional libpq probe)
+server -> 'N'                 [single byte: GSS unavailable]
 client -> StartupMessage      [len i32][protocol 196608][key\0value\0 ... \0]
 server -> AuthenticationOk    'R' [len i32][0 i32]
 server -> ParameterStatus     'S' [len i32]["server_version\0takyonic-1.0.0\0"]
@@ -1027,6 +1031,15 @@ server -> ErrorResponse       'E' [len i32]['S' severity]['C' code]['M' message]
 server -> ReadyForQuery       'Z' [len i32]['I']
 client -> Terminate           'X' [len i32]
 ```
+
+`SSLRequest` and `GSSENCRequest` are answered with a single bare `N` byte;
+sending an `ErrorResponse` instead aborts libpq-based clients (`psql`,
+`psycopg`, JDBC) during the encryption exchange. The real `StartupMessage`
+follows any number of such probes.
+
+`EXPLAIN` is planned but not executed; over the wire it emits a `RowDescription`
+for a single `QUERY PLAN` column followed by one `DataRow` per plan line, which
+is the shape libpq-based drivers expect when fetching results.
 
 All projected columns are reported as TEXT (OID 25). Errors are always followed
 by `ReadyForQuery`: generic failures use SQLSTATE `42000`, write-write conflicts
@@ -1117,6 +1130,11 @@ OID mapping (text and binary formats):
 | `String` | 25 (`text`), 1043 (`varchar`) |
 | `Timestamp` | 1114 (`timestamp`), 1184 (`timestamptz`), µs since 2000-01-01 |
 | `Decimal` | 1700 (`numeric`), base-10000 binary digits |
+
+Text-format `timestamp`/`timestamptz` parameters accept PostgreSQL/ISO-8601
+calendars (`YYYY-MM-DD[ T]HH:MM:SS[.fraction][Z|±HH[:MM]]`) and convert them to
+Unix nanoseconds; binary format uses microseconds since 2000-01-01. Bare
+integers remain accepted as legacy nanoseconds.
 
 Error-recovery state machine: after a `Parse`/`Bind`/`Describe`/`Execute`
 failure the server sends `ErrorResponse` and sets `failed=true`; every queued

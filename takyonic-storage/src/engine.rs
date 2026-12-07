@@ -545,26 +545,25 @@ impl EngineInner {
             let sources = std::iter::once(&state.active).chain(state.immutable.iter());
             for table in sources {
                 for entry in table.range_scan(start, end, read_ts, usize::MAX) {
-                    if entry.value.is_some() {
-                        insert(to_entry(entry), &mut found);
-                    }
+                    // Keep tombstones: they must mask older committed versions
+                    // living in other memtables or SSTables. The caller drops
+                    // them after version resolution.
+                    insert(to_entry(entry), &mut found);
                 }
             }
             state.tables.clone()
         };
         for table in tables {
             for entry in table.range_scan(start, end, read_ts, usize::MAX)? {
-                if let Some(value) = entry.value {
-                    insert(
-                        MvccEntry {
-                            key: entry.key,
-                            value: Some(value),
-                            commit_ts: entry.commit_ts,
-                            lsn: entry.lsn,
-                        },
-                        &mut found,
-                    );
-                }
+                insert(
+                    MvccEntry {
+                        key: entry.key,
+                        value: entry.value,
+                        commit_ts: entry.commit_ts,
+                        lsn: entry.lsn,
+                    },
+                    &mut found,
+                );
             }
         }
         Ok(found.into_values().take(limit).collect())

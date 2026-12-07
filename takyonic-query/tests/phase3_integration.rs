@@ -137,10 +137,15 @@ fn explain_chooses_point_range_and_full_scans() -> BoxResult<()> {
     assert!(estimate(&range) < estimate(&full), "range={range} full={full}");
     assert!(estimate(&point) < estimate(&range), "point={point} range={range}");
 
-    let QueryResult::Message(message) = db.execute("EXPLAIN SELECT * FROM t WHERE id = 'b'")? else {
-        return Err("expected explain message".into());
+    let QueryResult::Rows { columns, rows } = db.execute("EXPLAIN SELECT * FROM t WHERE id = 'b'")? else {
+        return Err("expected explain result rows".into());
     };
-    assert!(message.contains("PointGet"));
+    assert_eq!(columns, vec!["QUERY PLAN".to_owned()]);
+    assert_eq!(rows.len(), 1);
+    assert!(
+        matches!(&rows[0][0], Value::String(text) if text.contains("PointGet")),
+        "plan: {rows:?}"
+    );
     cleanup(&dir);
     Ok(())
 }

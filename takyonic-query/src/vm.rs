@@ -477,6 +477,23 @@ impl Vm {
                     self.output = kept;
                     pc += 1;
                 }
+                Op::ProjectOutput { columns } => {
+                    for row in &mut self.output {
+                        let values = columns
+                            .iter()
+                            .map(|name| {
+                                row.columns
+                                    .iter()
+                                    .position(|column| column == name)
+                                    .and_then(|position| row.values.get(position).cloned())
+                                    .unwrap_or(Value::Null)
+                            })
+                            .collect();
+                        row.columns = columns.clone();
+                        row.values = values;
+                    }
+                    pc += 1;
+                }
                 Op::Sort { column, descending, nulls_first } => {
                     self.output.sort_by(|left, right| {
                         let left = column_value(left, &column);
