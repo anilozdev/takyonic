@@ -38,7 +38,10 @@ fn splitmix_and_benchrng_are_reproducible() {
     let first: Vec<u64> = (0..32).map(|_| left.next_u64()).collect();
     let second: Vec<u64> = (0..32).map(|_| right.next_u64()).collect();
     assert_eq!(first, second);
-    assert_eq!(first[0], takyonic_bench::prng::mix64(123 + 0x9E37_79B9_7F4A_7C15));
+    assert_eq!(
+        first[0],
+        takyonic_bench::prng::mix64(123 + 0x9E37_79B9_7F4A_7C15)
+    );
 
     let mut rng_a = BenchRng::new(777);
     let mut rng_b = BenchRng::new(777);
@@ -60,7 +63,9 @@ fn zipfian_hot_keys_and_uniform_fallback() {
     }
     assert!(hot[0] > hot[31] * 10);
     let mean = flat.iter().sum::<u64>() / flat.len() as u64;
-    assert!(flat.iter().all(|count| (*count as i64 - mean as i64).abs() < mean as i64 / 3));
+    assert!(flat
+        .iter()
+        .all(|count| (*count as i64 - mean as i64).abs() < mean as i64 / 3));
     assert_eq!(zipf.len(), 32);
     assert!(Zipfian::new(0, 1.0).is_err());
     assert!(Zipfian::new(8, f64::NAN).is_err());
@@ -72,11 +77,17 @@ fn generated_vectors_are_unit_length_and_documents_are_stable() {
     let centers = rng.cluster_centers(4, 16);
     assert_eq!(centers.len(), 4);
     for center in &centers {
-        let norm: f64 = center.iter().map(|value| f64::from(*value) * f64::from(*value)).sum();
+        let norm: f64 = center
+            .iter()
+            .map(|value| f64::from(*value) * f64::from(*value))
+            .sum();
         assert!((norm.sqrt() - 1.0).abs() < 1e-4);
     }
     let vector = rng.unit_vector(16, &centers[0], 0.25);
-    let norm: f64 = vector.iter().map(|value| f64::from(*value) * f64::from(*value)).sum();
+    let norm: f64 = vector
+        .iter()
+        .map(|value| f64::from(*value) * f64::from(*value))
+        .sum();
     assert!((norm.sqrt() - 1.0).abs() < 1e-4);
 
     let vocabulary: Vec<String> = (0..20).map(|index| format!("w{index}")).collect();
@@ -85,7 +96,9 @@ fn generated_vectors_are_unit_length_and_documents_are_stable() {
     let mut second = BenchRng::new(88);
     let document = first.text(&vocabulary, &zipf, 30);
     assert_eq!(document, second.text(&vocabulary, &zipf, 30));
-    assert!(document.split_whitespace().all(|term| vocabulary.iter().any(|v| v == term)));
+    assert!(document
+        .split_whitespace()
+        .all(|term| vocabulary.iter().any(|v| v == term)));
 }
 
 #[test]
@@ -99,7 +112,13 @@ fn exact_top_k_matches_brute_force_and_filtering() -> Result<(), Box<dyn Error>>
     let truth = exact_top_k(&[0.0, 0.0], 2, &vectors, &|_| true, DistanceMetric::L2)?;
     assert_eq!(truth, vec![b"origin".to_vec(), b"near".to_vec()]);
 
-    let filtered = exact_top_k(&[0.0, 0.0], 2, &vectors, &|key| key != b"origin", DistanceMetric::L2)?;
+    let filtered = exact_top_k(
+        &[0.0, 0.0],
+        2,
+        &vectors,
+        &|key| key != b"origin",
+        DistanceMetric::L2,
+    )?;
     assert_eq!(filtered, vec![b"near".to_vec(), b"mid".to_vec()]);
 
     let ties = vec![

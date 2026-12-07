@@ -21,12 +21,13 @@ pub use pgwire::{
     MAX_PG_MESSAGE_BYTES, PG_TEXT_OID, PG_VERSION_3,
 };
 pub use protocol::{
-    decode_result, decode_rows, decode_sql, decode_value, encode_result, encode_rows, encode_sql,
-    encode_value, crc32, Frame, MessageType, OwnedFrame, Frame as WireFrame, HEADER_SIZE,
+    crc32, decode_result, decode_rows, decode_sql, decode_value, encode_result, encode_rows,
+    encode_sql, encode_value, Frame, Frame as WireFrame, MessageType, OwnedFrame, HEADER_SIZE,
     MAX_PAYLOAD, MAX_TKYN_FRAME_BYTES, WIRE_MAGIC, WIRE_VERSION,
 };
 pub use raft::{
-    deserialize_message, serialize_message, LogEntry, QueryStateMachine, RaftConfig, RaftMessage,
-    RaftNode, RaftTransport, Role, SimulatedRaftNetwork, StateMachine, TcpRaftTransport, NodeId,
+    deserialize_message, serialize_message, LogEntry, NodeId, QueryStateMachine, RaftConfig,
+    RaftMessage, RaftNode, RaftTransport, Role, SimulatedRaftNetwork, StateMachine,
+    TcpRaftTransport,
 };
 pub use server::{Server, ServerConfig};

@@ -135,11 +135,10 @@ impl<'a> WalFrame<'a> {
         let key_len = u32::try_from(self.key.len()).map_err(|_| StorageError::InvalidArgument {
             message: "WAL key too long".to_owned(),
         })?;
-        let value_len = u32::try_from(self.value.len()).map_err(|_| {
-            StorageError::InvalidArgument {
+        let value_len =
+            u32::try_from(self.value.len()).map_err(|_| StorageError::InvalidArgument {
                 message: "WAL value too long".to_owned(),
-            }
-        })?;
+            })?;
         WAL_FRAME_HEADER_SIZE
             .checked_add(key_len as usize)
             .and_then(|len| len.checked_add(value_len as usize))
@@ -154,11 +153,10 @@ impl<'a> WalFrame<'a> {
         let key_len = u32::try_from(self.key.len()).map_err(|_| StorageError::InvalidArgument {
             message: "WAL key too long".to_owned(),
         })?;
-        let value_len = u32::try_from(self.value.len()).map_err(|_| {
-            StorageError::InvalidArgument {
+        let value_len =
+            u32::try_from(self.value.len()).map_err(|_| StorageError::InvalidArgument {
                 message: "WAL value too long".to_owned(),
-            }
-        })?;
+            })?;
         out.reserve(self.encoded_len()?);
         let start = out.len();
         out.extend_from_slice(&self.lsn.to_le_bytes());
@@ -697,11 +695,18 @@ impl WalReader {
                 if remaining < frame_len {
                     break;
                 }
-                match decode_frame(&bytes[offset..offset + frame_len], segment_id, offset as u64) {
+                match decode_frame(
+                    &bytes[offset..offset + frame_len],
+                    segment_id,
+                    offset as u64,
+                ) {
                     Ok(frame) => {
                         match frame.op {
                             WalOp::Put | WalOp::Delete => {
-                                pending.entry(frame.tx_id).or_default().push(frame.to_owned());
+                                pending
+                                    .entry(frame.tx_id)
+                                    .or_default()
+                                    .push(frame.to_owned());
                             }
                             WalOp::Abort => {
                                 pending.remove(&frame.tx_id);
@@ -757,7 +762,9 @@ impl WalReader {
             if torn.valid_end >= torn.file_len {
                 continue;
             }
-            let file = OpenOptions::new().write(true).open(segment_path(&self.dir, torn.segment_id))?;
+            let file = OpenOptions::new()
+                .write(true)
+                .open(segment_path(&self.dir, torn.segment_id))?;
             file.set_len(torn.valid_end)?;
             file.sync_all()?;
             truncated.push((torn.segment_id, torn.valid_end));
@@ -775,7 +782,8 @@ mod tests {
 
     fn temp_dir(label: &str) -> PathBuf {
         let id = TEST_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("takyonic-{label}-{}-{id}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("takyonic-{label}-{}-{id}", std::process::id()));
         let _ = fs::create_dir_all(&path);
         path
     }
@@ -831,7 +839,9 @@ mod tests {
         }
         let valid_len = fs::metadata(segment_path(&dir, 0))?.len();
         {
-            let mut file = OpenOptions::new().append(true).open(segment_path(&dir, 0))?;
+            let mut file = OpenOptions::new()
+                .append(true)
+                .open(segment_path(&dir, 0))?;
             file.write_all(&[0_u8; 17])?; // partial frame header
             file.sync_all()?;
         }

@@ -9,9 +9,7 @@ use std::time::Duration;
 
 use crate::embedded::Takyonic;
 use crate::error::Result;
-use crate::protocol::{
-    decode_sql, encode_result, Frame, MessageType, HEADER_SIZE,
-};
+use crate::protocol::{decode_sql, encode_result, Frame, MessageType, HEADER_SIZE};
 
 /// TCP server configuration.
 #[derive(Clone, Debug)]
@@ -80,35 +78,37 @@ impl Server {
         let shutdown = Arc::clone(&self.shutdown);
         let connections = Arc::clone(&self.connections);
         let config = self.config.clone();
-        self.worker = Some(thread::Builder::new().name("takyonic-accept".into()).spawn(
-            move || {
-                while !shutdown.load(Ordering::Acquire) {
-                    match listener.accept() {
-                        Ok((stream, _)) => {
-                            if connections.load(Ordering::Relaxed) >= config.max_connections {
-                                let _ = stream.shutdown(Shutdown::Both);
-                                continue;
+        self.worker = Some(
+            thread::Builder::new()
+                .name("takyonic-accept".into())
+                .spawn(move || {
+                    while !shutdown.load(Ordering::Acquire) {
+                        match listener.accept() {
+                            Ok((stream, _)) => {
+                                if connections.load(Ordering::Relaxed) >= config.max_connections {
+                                    let _ = stream.shutdown(Shutdown::Both);
+                                    continue;
+                                }
+                                connections.fetch_add(1, Ordering::AcqRel);
+                                let db = db.clone();
+                                let shutdown = Arc::clone(&shutdown);
+                                let connections = Arc::clone(&connections);
+                                let timeout = config.socket_timeout;
+                                let _ = thread::Builder::new()
+                                    .name("takyonic-client".into())
+                                    .spawn(move || {
+                                        serve_client(stream, db, shutdown, timeout);
+                                        connections.fetch_sub(1, Ordering::AcqRel);
+                                    });
                             }
-                            connections.fetch_add(1, Ordering::AcqRel);
-                            let db = db.clone();
-                            let shutdown = Arc::clone(&shutdown);
-                            let connections = Arc::clone(&connections);
-                            let timeout = config.socket_timeout;
-                            let _ = thread::Builder::new()
-                                .name("takyonic-client".into())
-                                .spawn(move || {
-                                    serve_client(stream, db, shutdown, timeout);
-                                    connections.fetch_sub(1, Ordering::AcqRel);
-                                });
+                            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                                thread::sleep(Duration::from_millis(5));
+                            }
+                            Err(_) => break,
                         }
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(5));
-                        }
-                        Err(_) => break,
                     }
-                }
-            },
-        )?);
+                })?,
+        );
         Ok(())
     }
 
@@ -162,12 +162,7 @@ fn send(stream: &mut TcpStream, kind: MessageType, request_id: u64, payload: &[u
     Ok(())
 }
 
-fn serve_client(
-    mut stream: TcpStream,
-    db: Takyonic,
-    shutdown: Arc<AtomicBool>,
-    timeout: Duration,
-) {
+fn serve_client(mut stream: TcpStream, db: Takyonic, shutdown: Arc<AtomicBool>, timeout: Duration) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
@@ -177,7 +172,8 @@ fn serve_client(
             Ok(None) => break,
             Err(_) => break,
         };
-        let payload_len = u32::from_le_bytes([header[14], header[15], header[16], header[17]]) as usize;
+        let payload_len =
+            u32::from_le_bytes([header[14], header[15], header[16], header[17]]) as usize;
         let tail = match read_exact_or_eof(&mut stream, payload_len.saturating_add(4)) {
             Ok(Some(tail)) => tail,
             _ => break,
@@ -187,7 +183,12 @@ fn serve_client(
         let frame = match Frame::decode(&frame_bytes) {
             Ok(frame) => frame.to_owned(),
             Err(error) => {
-                let _ = send(&mut stream, MessageType::Error, 0, error.to_string().as_bytes());
+                let _ = send(
+                    &mut stream,
+                    MessageType::Error,
+                    0,
+                    error.to_string().as_bytes(),
+                );
                 continue;
             }
         };
@@ -204,7 +205,12 @@ fn serve_client(
                     .and_then(|result| encode_result(&result));
                 match result {
                     Ok(payload) => {
-                        let _ = send(&mut stream, MessageType::ResultSet, frame.request_id, &payload);
+                        let _ = send(
+                            &mut stream,
+                            MessageType::ResultSet,
+                            frame.request_id,
+                            &payload,
+                        );
                     }
                     Err(error) => {
                         let _ = send(
@@ -217,7 +223,12 @@ fn serve_client(
                 }
             }
             MessageType::Close => {
-                let _ = send(&mut stream, MessageType::ResultSet, frame.request_id, b"closed");
+                let _ = send(
+                    &mut stream,
+                    MessageType::ResultSet,
+                    frame.request_id,
+                    b"closed",
+                );
                 break;
             }
             MessageType::ResultSet | MessageType::Error => {

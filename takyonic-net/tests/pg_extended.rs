@@ -135,7 +135,10 @@ impl Client {
         }
         let mut body = vec![0_u8; len - 4];
         self.stream.read_exact(&mut body)?;
-        Ok(Message { tag: header[0], body })
+        Ok(Message {
+            tag: header[0],
+            body,
+        })
     }
 
     fn until(&mut self, tag: u8) -> Result<Vec<Message>, Box<dyn Error>> {
@@ -170,14 +173,20 @@ fn setup() -> Result<(PathBuf, Takyonic, PgServer), Box<dyn Error>> {
 }
 
 fn data_rows(messages: &[Message]) -> usize {
-    messages.iter().filter(|message| message.tag == b'D').count()
+    messages
+        .iter()
+        .filter(|message| message.tag == b'D')
+        .count()
 }
 
 fn text_column(message: &Message) -> String {
     let count = i16::from_be_bytes([message.body[0], message.body[1]]);
     assert_eq!(count, 1);
     let len = i32::from_be_bytes([
-        message.body[2], message.body[3], message.body[4], message.body[5],
+        message.body[2],
+        message.body[3],
+        message.body[4],
+        message.body[5],
     ]) as usize;
     String::from_utf8_lossy(&message.body[6..6 + len]).into_owned()
 }
@@ -232,7 +241,10 @@ fn time_bucket_and_window_over_postgres_wire() -> Result<(), Box<dyn Error>> {
             &[25],
         ),
     )?;
-    client.send(b'B', &bind_body("p", "ts", &[0], &[Some(b"5 seconds")], &[0]))?;
+    client.send(
+        b'B',
+        &bind_body("p", "ts", &[0], &[Some(b"5 seconds")], &[0]),
+    )?;
     client.send(b'E', &execute_body("p", 0))?;
     client.send(b'S', &[])?;
     let extended = client.until(b'Z')?;
@@ -276,15 +288,28 @@ fn pipelined_parse_bind_describe_execute_sync_with_params_and_null() -> Result<(
     let messages = client.until(b'Z')?;
     assert_eq!(messages.first().map(|m| m.tag), Some(b'1'));
     assert!(messages.iter().any(|m| m.tag == b'2'));
-    let description = messages.iter().find(|m| m.tag == b'T').expect("row description");
-    assert_eq!(i16::from_be_bytes([description.body[0], description.body[1]]), 2);
-    assert_eq!(data_rows(&messages), 2, "items 'b' and 'c' have 5 < qty <= 20");
+    let description = messages
+        .iter()
+        .find(|m| m.tag == b'T')
+        .expect("row description");
+    assert_eq!(
+        i16::from_be_bytes([description.body[0], description.body[1]]),
+        2
+    );
+    assert_eq!(
+        data_rows(&messages),
+        2,
+        "items 'b' and 'c' have 5 < qty <= 20"
+    );
     assert!(messages.iter().any(|m| m.tag == b'C'));
     assert_eq!(messages.last().map(|m| m.tag), Some(b'Z'));
 
     // NULL in $2 matches nothing under `id != NULL` semantics in TQL: it is
     // coerced to NULL and the predicate simply filters it out.
-    client.send(b'P', &parse_body("nulls", "SELECT id FROM items WHERE id = $1", &[25]))?;
+    client.send(
+        b'P',
+        &parse_body("nulls", "SELECT id FROM items WHERE id = $1", &[25]),
+    )?;
     client.send(b'B', &bind_body("nulls", "nulls", &[0], &[None], &[0]))?;
     client.send(b'E', &execute_body("nulls", 0))?;
     client.send(b'S', &[])?;
@@ -313,7 +338,10 @@ fn named_statement_reuse_binary_formats_and_close() -> Result<(), Box<dyn Error>
     client.send(b'S', &[])?;
     let first = client.until(b'Z')?;
     assert_eq!(data_rows(&first), 1);
-    assert_eq!(text_column(first.iter().find(|m| m.tag == b'D').expect("row")), "a");
+    assert_eq!(
+        text_column(first.iter().find(|m| m.tag == b'D').expect("row")),
+        "a"
+    );
 
     // Binary parameter and result format codes.
     client.send(b'B', &bind_body("p2", "by_id", &[1], &[Some(b"b")], &[1]))?;
@@ -382,15 +410,9 @@ fn pipelined_errors_are_discarded_until_sync() -> Result<(), Box<dyn Error>> {
 
     // A failing Bind is followed by valid queued messages. Everything before
     // Sync must be ignored, and Sync restores a clean session.
-    client.send(
-        b'B',
-        &bind_body("bad", "missing_statement", &[], &[], &[]),
-    )?;
+    client.send(b'B', &bind_body("bad", "missing_statement", &[], &[], &[]))?;
     client.send(b'P', &parse_body("queued", "SELECT id FROM items", &[]))?;
-    client.send(
-        b'B',
-        &bind_body("queued_portal", "queued", &[], &[], &[]),
-    )?;
+    client.send(b'B', &bind_body("queued_portal", "queued", &[], &[], &[]))?;
     client.send(b'E', &execute_body("queued_portal", 0))?;
     client.send(b'S', &[])?;
     let messages = client.until(b'Z')?;

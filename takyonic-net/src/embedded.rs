@@ -210,13 +210,19 @@ impl Takyonic {
 
     /// Flushes the active MemTable to disk.
     pub fn flush(&self) -> Result<()> {
-        self.engine.storage().flush().map_err(takyonic_query::QueryError::from)?;
+        self.engine
+            .storage()
+            .flush()
+            .map_err(takyonic_query::QueryError::from)?;
         Ok(())
     }
 
     /// Compacts SSTables.
     pub fn compact(&self) -> Result<()> {
-        self.engine.storage().compact().map_err(takyonic_query::QueryError::from)?;
+        self.engine
+            .storage()
+            .compact()
+            .map_err(takyonic_query::QueryError::from)?;
         Ok(())
     }
 
@@ -256,7 +262,10 @@ mod tests {
         db.execute("CREATE TABLE t FLEXIBLE (id STRING, age INT)")?;
         db.execute_params(
             "INSERT INTO t (id, age) VALUES (?, ?)",
-            &[takyonic_query::Value::String("a".into()), takyonic_query::Value::Int64(7)],
+            &[
+                takyonic_query::Value::String("a".into()),
+                takyonic_query::Value::Int64(7),
+            ],
         )?;
         let rows = result_to_rows(db.execute_params(
             "SELECT id, age FROM t WHERE id = ?",
@@ -266,7 +275,9 @@ mod tests {
         assert_eq!(row.as_str("id"), Some("a"));
         assert_eq!(row.as_i64("age"), Some(7));
         assert_eq!(row.len(), 2);
-        assert!(db.execute_params("SELECT * FROM t WHERE id = ?", &[]).is_err());
+        assert!(db
+            .execute_params("SELECT * FROM t WHERE id = ?", &[])
+            .is_err());
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }

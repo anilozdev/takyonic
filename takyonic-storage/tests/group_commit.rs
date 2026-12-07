@@ -8,15 +8,14 @@ use std::sync::Barrier;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use takyonic_storage::{
-    segment_path, GroupCommitConfig, StorageEngine, StorageError, WalReader,
-};
+use takyonic_storage::{segment_path, GroupCommitConfig, StorageEngine, StorageError, WalReader};
 
 static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn temp(label: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let id = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("takyonic-gc-{label}-{}-{id}", std::process::id()));
+    let path =
+        std::env::temp_dir().join(format!("takyonic-gc-{label}-{}-{id}", std::process::id()));
     fs::create_dir_all(&path)?;
     Ok(path)
 }
@@ -31,7 +30,8 @@ fn config() -> GroupCommitConfig {
 }
 
 #[test]
-fn hysteresis_keeps_single_thread_latency_low_after_concurrent_load() -> Result<(), Box<dyn std::error::Error>> {
+fn hysteresis_keeps_single_thread_latency_low_after_concurrent_load(
+) -> Result<(), Box<dyn std::error::Error>> {
     let dir = temp("hysteresis")?;
     let engine = StorageEngine::open(&dir)?;
     let mut handles = Vec::new();
@@ -56,7 +56,10 @@ fn hysteresis_keeps_single_thread_latency_low_after_concurrent_load() -> Result<
         hot.transactions / hot.batches.max(1) >= 2,
         "expected batches of >=2 under load: {hot:?}"
     );
-    assert!(hot.concurrency_streak > 0, "concurrency should arm hysteresis: {hot:?}");
+    assert!(
+        hot.concurrency_streak > 0,
+        "concurrency should arm hysteresis: {hot:?}"
+    );
 
     // A lone writer drains the streak, then bypasses the window entirely.
     let started = Instant::now();
@@ -71,7 +74,10 @@ fn hysteresis_keeps_single_thread_latency_low_after_concurrent_load() -> Result<
         "single-writer commit averaged {average:.6}s; expected sub-2ms"
     );
     let cold = engine.group_commit_stats()?;
-    assert!(cold.batches > hot.batches, "single-writer batches should not coalesce");
+    assert!(
+        cold.batches > hot.batches,
+        "single-writer batches should not coalesce"
+    );
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
@@ -216,7 +222,11 @@ fn torn_group_batch_recovers_intact_prefix() -> Result<(), Box<dyn std::error::E
     let reader = WalReader::open(&dir)?;
     let replay = reader.replay()?;
     assert_eq!(replay.committed.len(), 3);
-    let last_key = replay.committed.last().map(|record| record.key.clone()).ok_or("missing record")?;
+    let last_key = replay
+        .committed
+        .last()
+        .map(|record| record.key.clone())
+        .ok_or("missing record")?;
 
     // Corrupt the final CRC byte: the last transaction becomes a torn tail.
     let ids = reader.segment_ids()?;

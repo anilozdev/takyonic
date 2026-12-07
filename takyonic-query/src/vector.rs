@@ -36,7 +36,10 @@ impl NullBitmap {
     /// Creates an all-valid bitmap.
     #[must_use]
     pub const fn new() -> Self {
-        Self { words: [0, 0], overflow: Vec::new() }
+        Self {
+            words: [0, 0],
+            overflow: Vec::new(),
+        }
     }
 
     /// Marks row `index` null or non-null.
@@ -77,7 +80,11 @@ impl NullBitmap {
     #[must_use]
     pub fn null_count(&self) -> usize {
         (self.words[0].count_ones() + self.words[1].count_ones()) as usize
-            + self.overflow.iter().map(|word| word.count_ones() as usize).sum::<usize>()
+            + self
+                .overflow
+                .iter()
+                .map(|word| word.count_ones() as usize)
+                .sum::<usize>()
     }
 
     /// Clears every bit while preserving overflow capacity.
@@ -150,25 +157,43 @@ impl ColumnVec {
     #[must_use]
     pub fn for_value(value: &Value) -> Self {
         match value {
-            Value::Int64(_) => Self::Int64 { values: Vec::new(), nulls: NullBitmap::new() },
-            Value::Float64(_) => Self::Float64 { values: Vec::new(), nulls: NullBitmap::new() },
-            Value::Timestamp(_) => Self::Timestamp { values: Vec::new(), nulls: NullBitmap::new() },
-            Value::Bool(_) => Self::Bool { words: Vec::new(), len: 0, nulls: NullBitmap::new() },
+            Value::Int64(_) => Self::Int64 {
+                values: Vec::new(),
+                nulls: NullBitmap::new(),
+            },
+            Value::Float64(_) => Self::Float64 {
+                values: Vec::new(),
+                nulls: NullBitmap::new(),
+            },
+            Value::Timestamp(_) => Self::Timestamp {
+                values: Vec::new(),
+                nulls: NullBitmap::new(),
+            },
+            Value::Bool(_) => Self::Bool {
+                words: Vec::new(),
+                len: 0,
+                nulls: NullBitmap::new(),
+            },
             Value::Decimal(value) => Self::Decimal {
                 values: Vec::new(),
                 scale: value.scale(),
                 nulls: NullBitmap::new(),
             },
-            Value::String(_) => Self::String { values: Vec::new(), nulls: NullBitmap::new() },
-            _ => Self::Mixed { values: Vec::new(), nulls: NullBitmap::new() },
+            Value::String(_) => Self::String {
+                values: Vec::new(),
+                nulls: NullBitmap::new(),
+            },
+            _ => Self::Mixed {
+                values: Vec::new(),
+                nulls: NullBitmap::new(),
+            },
         }
     }
 
     /// Clears the column while retaining its heap capacity.
     pub fn reset(&mut self) {
         match self {
-            Self::Int64 { values, nulls }
-            | Self::Timestamp { values, nulls } => {
+            Self::Int64 { values, nulls } | Self::Timestamp { values, nulls } => {
                 values.clear();
                 nulls.clear();
             }
@@ -200,8 +225,7 @@ impl ColumnVec {
     #[must_use]
     pub fn len(&self) -> usize {
         match self {
-            Self::Int64 { values, .. }
-            | Self::Timestamp { values, .. } => values.len(),
+            Self::Int64 { values, .. } | Self::Timestamp { values, .. } => values.len(),
             Self::Float64 { values, .. } => values.len(),
             Self::Bool { len, .. } => *len,
             Self::Decimal { values, .. } => values.len(),
@@ -257,7 +281,11 @@ impl ColumnVec {
         match self {
             Self::Int64 { values, nulls } => {
                 let row = values.len();
-                values.push(if let Value::Int64(number) = value { number } else { 0 });
+                values.push(if let Value::Int64(number) = value {
+                    number
+                } else {
+                    0
+                });
                 nulls.set(row, value.is_null());
             }
             Self::Timestamp { values, nulls } => {
@@ -271,7 +299,11 @@ impl ColumnVec {
             }
             Self::Float64 { values, nulls } => {
                 let row = values.len();
-                values.push(if let Value::Float64(number) = value { number } else { 0.0 });
+                values.push(if let Value::Float64(number) = value {
+                    number
+                } else {
+                    0.0
+                });
                 nulls.set(row, value.is_null());
             }
             Self::Bool { words, len, nulls } => {
@@ -299,7 +331,11 @@ impl ColumnVec {
             Self::String { values, nulls } => {
                 let row = values.len();
                 let is_null = value.is_null();
-                values.push(if let Value::String(text) = value { text } else { String::new() });
+                values.push(if let Value::String(text) = value {
+                    text
+                } else {
+                    String::new()
+                });
                 nulls.set(row, is_null);
             }
             Self::Mixed { values, nulls } => {
@@ -315,7 +351,11 @@ impl ColumnVec {
     pub fn value(&self, index: usize) -> Value {
         match self {
             Self::Int64 { values, nulls } => {
-                if nulls.is_null(index) { Value::Null } else { Value::Int64(values[index]) }
+                if nulls.is_null(index) {
+                    Value::Null
+                } else {
+                    Value::Int64(values[index])
+                }
             }
             Self::Timestamp { values, nulls } => {
                 if nulls.is_null(index) {
@@ -325,16 +365,27 @@ impl ColumnVec {
                 }
             }
             Self::Float64 { values, nulls } => {
-                if nulls.is_null(index) { Value::Null } else { Value::Float64(values[index]) }
+                if nulls.is_null(index) {
+                    Value::Null
+                } else {
+                    Value::Float64(values[index])
+                }
             }
             Self::Bool { words, len, nulls } => {
                 if index >= *len || nulls.is_null(index) {
                     Value::Null
                 } else {
-                    Value::Bool(index / 64 < words.len() && words[index / 64] & (1_u64 << (index % 64)) != 0)
+                    Value::Bool(
+                        index / 64 < words.len()
+                            && words[index / 64] & (1_u64 << (index % 64)) != 0,
+                    )
                 }
             }
-            Self::Decimal { values, scale, nulls } => {
+            Self::Decimal {
+                values,
+                scale,
+                nulls,
+            } => {
                 if nulls.is_null(index) {
                     Value::Null
                 } else {
@@ -345,7 +396,11 @@ impl ColumnVec {
                 }
             }
             Self::String { values, nulls } => {
-                if nulls.is_null(index) { Value::Null } else { Value::String(values[index].clone()) }
+                if nulls.is_null(index) {
+                    Value::Null
+                } else {
+                    Value::String(values[index].clone())
+                }
             }
             Self::Mixed { values, .. } => values.get(index).cloned().unwrap_or(Value::Null),
         }
@@ -383,7 +438,13 @@ impl VectorBatch {
     #[must_use]
     pub fn new(names: Vec<String>) -> Self {
         Self {
-            columns: names.iter().map(|_| ColumnVec::Mixed { values: Vec::with_capacity(VECTOR_BATCH_SIZE), nulls: NullBitmap::new() }).collect(),
+            columns: names
+                .iter()
+                .map(|_| ColumnVec::Mixed {
+                    values: Vec::with_capacity(VECTOR_BATCH_SIZE),
+                    nulls: NullBitmap::new(),
+                })
+                .collect(),
             names,
             len: 0,
         }
@@ -472,7 +533,10 @@ impl VectorBatch {
     /// Materializes row `index` in column order.
     #[must_use]
     pub fn row(&self, index: usize) -> Vec<Value> {
-        self.columns.iter().map(|column| column.value(index)).collect()
+        self.columns
+            .iter()
+            .map(|column| column.value(index))
+            .collect()
     }
 }
 
@@ -484,7 +548,9 @@ pub struct SelectionVector {
 
 impl Default for SelectionVector {
     fn default() -> Self {
-        Self { indices: Vec::with_capacity(VECTOR_BATCH_SIZE) }
+        Self {
+            indices: Vec::with_capacity(VECTOR_BATCH_SIZE),
+        }
     }
 }
 
@@ -534,7 +600,14 @@ impl SelectionVector {
     /// Keeps only rows present in both selections.
     #[must_use]
     pub fn intersect(&self, other: &Self) -> Self {
-        Self { indices: self.indices.iter().copied().filter(|index| other.indices.contains(index)).collect() }
+        Self {
+            indices: self
+                .indices
+                .iter()
+                .copied()
+                .filter(|index| other.indices.contains(index))
+                .collect(),
+        }
     }
 
     /// Keeps rows present in either selection.
@@ -625,10 +698,37 @@ impl VectorPredicate {
         use crate::ast::UnaryOp;
         use crate::planner::ScalarExpr;
         match expr {
-            ScalarExpr::Binary { op: BinaryOp::And, left, right } => Some(Self::And(vec![Self::from_scalar(left)?, Self::from_scalar(right)?])),
-            ScalarExpr::Binary { op: BinaryOp::Or, left, right } => Some(Self::Or(vec![Self::from_scalar(left)?, Self::from_scalar(right)?])),
-            ScalarExpr::Unary { op: UnaryOp::Not, operand } => Some(Self::Not(Box::new(Self::from_scalar(operand)?))),
-            ScalarExpr::Binary { op, left, right } if matches!(op, BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge) => {
+            ScalarExpr::Binary {
+                op: BinaryOp::And,
+                left,
+                right,
+            } => Some(Self::And(vec![
+                Self::from_scalar(left)?,
+                Self::from_scalar(right)?,
+            ])),
+            ScalarExpr::Binary {
+                op: BinaryOp::Or,
+                left,
+                right,
+            } => Some(Self::Or(vec![
+                Self::from_scalar(left)?,
+                Self::from_scalar(right)?,
+            ])),
+            ScalarExpr::Unary {
+                op: UnaryOp::Not,
+                operand,
+            } => Some(Self::Not(Box::new(Self::from_scalar(operand)?))),
+            ScalarExpr::Binary { op, left, right }
+                if matches!(
+                    op,
+                    BinaryOp::Eq
+                        | BinaryOp::Ne
+                        | BinaryOp::Lt
+                        | BinaryOp::Le
+                        | BinaryOp::Gt
+                        | BinaryOp::Ge
+                ) =>
+            {
                 if let (ScalarExpr::Field(path), ScalarExpr::Const(value)) = (&**left, &**right) {
                     return path.last().map(|column| Self::Compare {
                         column: column.clone(),
@@ -672,14 +772,18 @@ impl VectorPredicate {
         match self {
             Self::All => true,
             Self::Compare { column, op, value } => {
-                let left = batch.column(column).map_or(Value::Null, |column| column.value(row));
+                let left = batch
+                    .column(column)
+                    .map_or(Value::Null, |column| column.value(row));
                 if left.is_null() || value.is_null() {
                     return false;
                 }
                 comparison_holds(*op, &left, value)
             }
             Self::Range { column, low, high } => {
-                let left = batch.column(column).map_or(Value::Null, |column| column.value(row));
+                let left = batch
+                    .column(column)
+                    .map_or(Value::Null, |column| column.value(row));
                 if left.is_null() {
                     return false;
                 }
@@ -687,7 +791,9 @@ impl VectorPredicate {
                     && compare_values(&left, high).is_some_and(|order| order == Ordering::Less)
             }
             Self::IsNull { column, negated } => {
-                let is_null = batch.column(column).map_or(true, |column| column.is_null(row));
+                let is_null = batch
+                    .column(column)
+                    .map_or(true, |column| column.is_null(row));
                 is_null != *negated
             }
             Self::And(parts) => parts.iter().all(|part| part.matches(batch, row)),
@@ -718,7 +824,9 @@ pub fn time_bucket_column(
         if row >= values.len() || nulls.is_null(row) {
             out.push(None);
         } else {
-            out.push(Some(origin + (values[row] - origin).div_euclid(width) * width));
+            out.push(Some(
+                origin + (values[row] - origin).div_euclid(width) * width,
+            ));
         }
     }
     out
@@ -738,7 +846,13 @@ impl AggregateAccumulator {
     /// Creates an empty accumulator.
     #[must_use]
     pub const fn new(func: AggFunc) -> Self {
-        Self { func, count: 0, sum: 0.0, min: None, max: None }
+        Self {
+            func,
+            count: 0,
+            sum: 0.0,
+            min: None,
+            max: None,
+        }
     }
 
     fn add(&mut self, value: &Value) {
@@ -834,7 +948,11 @@ impl VectorAggregator {
         selection: &SelectionVector,
         bucket: Option<(&str, &[Option<i64>])>,
     ) {
-        let rows: Vec<usize> = selection.indices().iter().map(|index| usize::from(*index)).collect();
+        let rows: Vec<usize> = selection
+            .indices()
+            .iter()
+            .map(|index| usize::from(*index))
+            .collect();
         self.accumulate_rows(batch, &rows, bucket);
     }
 
@@ -852,7 +970,9 @@ impl VectorAggregator {
                         .get(position)
                         .cloned()
                         .flatten()
-                        .map_or(Value::Null, |nanos| Value::Timestamp(Timestamp::from_nanos(nanos))),
+                        .map_or(Value::Null, |nanos| {
+                            Value::Timestamp(Timestamp::from_nanos(nanos))
+                        }),
                     _ => table.value(name, position),
                 };
                 self.scratch.push(value);
@@ -865,7 +985,10 @@ impl VectorAggregator {
                     self.positions.insert(signature, index);
                     self.groups.push((
                         self.scratch.clone(),
-                        self.aggregates.iter().map(|(func, _, _)| AggregateAccumulator::new(*func)).collect(),
+                        self.aggregates
+                            .iter()
+                            .map(|(func, _, _)| AggregateAccumulator::new(*func))
+                            .collect(),
                     ));
                     index
                 }
@@ -895,8 +1018,12 @@ impl VectorAggregator {
                         .get(position)
                         .cloned()
                         .flatten()
-                        .map_or(Value::Null, |nanos| Value::Timestamp(Timestamp::from_nanos(nanos))),
-                    _ => batch.column(name).map_or(Value::Null, |column| column.value(*row)),
+                        .map_or(Value::Null, |nanos| {
+                            Value::Timestamp(Timestamp::from_nanos(nanos))
+                        }),
+                    _ => batch
+                        .column(name)
+                        .map_or(Value::Null, |column| column.value(*row)),
                 };
                 self.scratch.push(value);
             }
@@ -908,7 +1035,10 @@ impl VectorAggregator {
                     self.positions.insert(signature, index);
                     self.groups.push((
                         self.scratch.clone(),
-                        self.aggregates.iter().map(|(func, _, _)| AggregateAccumulator::new(*func)).collect(),
+                        self.aggregates
+                            .iter()
+                            .map(|(func, _, _)| AggregateAccumulator::new(*func))
+                            .collect(),
                     ));
                     index
                 }
@@ -917,7 +1047,9 @@ impl VectorAggregator {
                 let value = if input == "*" {
                     Value::Bool(true)
                 } else {
-                    batch.column(input).map_or(Value::Null, |column| column.value(*row))
+                    batch
+                        .column(input)
+                        .map_or(Value::Null, |column| column.value(*row))
                 };
                 self.groups[group].1[index].add(&value);
             }
@@ -929,7 +1061,10 @@ impl VectorAggregator {
     pub fn finish(self) -> Vec<(Vec<Value>, Vec<Value>)> {
         let mut out = Vec::with_capacity(self.groups.len());
         for (keys, state) in self.groups {
-            out.push((keys, state.iter().map(AggregateAccumulator::finish).collect()));
+            out.push((
+                keys,
+                state.iter().map(AggregateAccumulator::finish).collect(),
+            ));
         }
         out
     }
@@ -953,11 +1088,18 @@ impl VectorTable {
     /// Creates a table with the given column names.
     #[must_use]
     pub fn new(names: Vec<String>) -> Self {
-        let columns = names.iter().map(|_| ColumnVec::Mixed {
-            values: Vec::new(),
-            nulls: NullBitmap::new(),
-        }).collect();
-        Self { names, columns, len: 0 }
+        let columns = names
+            .iter()
+            .map(|_| ColumnVec::Mixed {
+                values: Vec::new(),
+                nulls: NullBitmap::new(),
+            })
+            .collect();
+        Self {
+            names,
+            columns,
+            len: 0,
+        }
     }
 
     /// Appends all rows of a batch, promoting typed columns on the first chunk.
@@ -968,7 +1110,11 @@ impl VectorTable {
 
     /// Appends only the rows selected by a vectorized predicate.
     pub fn append_selection(&mut self, batch: &VectorBatch, selection: &SelectionVector) {
-        let rows: Vec<usize> = selection.indices().iter().map(|index| usize::from(*index)).collect();
+        let rows: Vec<usize> = selection
+            .indices()
+            .iter()
+            .map(|index| usize::from(*index))
+            .collect();
         self.append_rows(batch, &rows);
     }
 
@@ -1055,7 +1201,9 @@ fn frame_index(bound: &FrameBound, position: usize, len: usize) -> usize {
         FrameBound::UnboundedPreceding => 0,
         FrameBound::CurrentRow => position,
         FrameBound::UnboundedFollowing => len.saturating_sub(1),
-        FrameBound::Preceding(count) => position.saturating_sub(usize::try_from(*count).unwrap_or(usize::MAX)),
+        FrameBound::Preceding(count) => {
+            position.saturating_sub(usize::try_from(*count).unwrap_or(usize::MAX))
+        }
         FrameBound::Following(count) => position
             .saturating_add(usize::try_from(*count).unwrap_or(usize::MAX))
             .min(len.saturating_sub(1)),
@@ -1069,10 +1217,16 @@ fn peer_end(
     position: usize,
     order_by: &[(String, bool, Option<bool>)],
 ) -> usize {
-    let current: Vec<Value> = order_by.iter().map(|(name, _, _)| table.value(name, sorted[position])).collect();
+    let current: Vec<Value> = order_by
+        .iter()
+        .map(|(name, _, _)| table.value(name, sorted[position]))
+        .collect();
     let mut end = position;
     for (later, row) in sorted.iter().enumerate().skip(position + 1) {
-        let candidate: Vec<Value> = order_by.iter().map(|(name, _, _)| table.value(name, *row)).collect();
+        let candidate: Vec<Value> = order_by
+            .iter()
+            .map(|(name, _, _)| table.value(name, *row))
+            .collect();
         let equal = current
             .iter()
             .zip(&candidate)
@@ -1112,7 +1266,12 @@ impl VectorWindowEvaluator {
         spec_columns: &[usize],
     ) -> Result<Vec<Vec<Value>>> {
         let mut output: Vec<Vec<Value>> = (0..table.len())
-            .map(|index| base_columns.iter().map(|name| table.value(name, index)).collect())
+            .map(|index| {
+                base_columns
+                    .iter()
+                    .map(|name| table.value(name, index))
+                    .collect()
+            })
             .collect();
         if specs.is_empty() {
             self.stats.rows_processed += table.len();
@@ -1123,7 +1282,10 @@ impl VectorWindowEvaluator {
         let mut members: Vec<Vec<usize>> = Vec::new();
         for (index, spec) in specs.iter().enumerate() {
             let signature = WindowSignature::from_spec(spec);
-            match signatures.iter().position(|existing| existing == &signature) {
+            match signatures
+                .iter()
+                .position(|existing| existing == &signature)
+            {
                 Some(group) => members[group].push(index),
                 None => {
                     signatures.push(signature);
@@ -1157,10 +1319,20 @@ impl VectorWindowEvaluator {
             for (_, sorted) in &mut partitions {
                 if !signature.order_by.is_empty() {
                     sorted.sort_by(|left, right| {
-                        let left_values: Vec<Value> = signature.order_by.iter().map(|(name, _, _)| table.value(name, *left)).collect();
-                        let right_values: Vec<Value> = signature.order_by.iter().map(|(name, _, _)| table.value(name, *right)).collect();
+                        let left_values: Vec<Value> = signature
+                            .order_by
+                            .iter()
+                            .map(|(name, _, _)| table.value(name, *left))
+                            .collect();
+                        let right_values: Vec<Value> = signature
+                            .order_by
+                            .iter()
+                            .map(|(name, _, _)| table.value(name, *right))
+                            .collect();
                         let mut ordering = Ordering::Equal;
-                        for (position, (_, descending, nulls_first)) in signature.order_by.iter().enumerate() {
+                        for (position, (_, descending, nulls_first)) in
+                            signature.order_by.iter().enumerate()
+                        {
                             let left_value = &left_values[position];
                             let right_value = &right_values[position];
                             let comparison = if left_value.is_null() != right_value.is_null() {
@@ -1172,7 +1344,11 @@ impl VectorWindowEvaluator {
                                 }
                             } else {
                                 let comparison = value_cmp(left_value, right_value);
-                                if *descending { comparison.reverse() } else { comparison }
+                                if *descending {
+                                    comparison.reverse()
+                                } else {
+                                    comparison
+                                }
                             };
                             if comparison != Ordering::Equal {
                                 ordering = comparison;
@@ -1196,7 +1372,9 @@ impl VectorWindowEvaluator {
                     let peer_ends: Vec<usize> = if signature.order_by.is_empty() {
                         vec![sorted.len().saturating_sub(1); sorted.len()]
                     } else {
-                        (0..sorted.len()).map(|position| peer_end(table, sorted, position, &signature.order_by)).collect()
+                        (0..sorted.len())
+                            .map(|position| peer_end(table, sorted, position, &signature.order_by))
+                            .collect()
                     };
                     match spec.func {
                         WindowFunc::RowNumber => {
@@ -1230,7 +1408,10 @@ impl VectorWindowEvaluator {
                             prefix.push((0.0_f64, 0_i64));
                             for value in &numbers {
                                 let (sum, count) = prefix.last().copied().unwrap_or((0.0, 0));
-                                prefix.push((sum + value.unwrap_or(0.0), count + i64::from(value.is_some())));
+                                prefix.push((
+                                    sum + value.unwrap_or(0.0),
+                                    count + i64::from(value.is_some()),
+                                ));
                             }
                             for (position, row) in sorted.iter().enumerate() {
                                 let (start, end) = match &spec.frame {
@@ -1245,7 +1426,8 @@ impl VectorWindowEvaluator {
                                 let count = prefix[end + 1].1 - prefix[start].1;
                                 output[*row][column_index] = match spec.func {
                                     WindowFunc::Count => Value::Int64(
-                                        if spec.arg.as_deref().map_or(true, |column| column == "*") {
+                                        if spec.arg.as_deref().map_or(true, |column| column == "*")
+                                        {
                                             (end.saturating_sub(start) + 1) as i64
                                         } else {
                                             count
@@ -1266,9 +1448,12 @@ impl VectorWindowEvaluator {
                                                 continue;
                                             }
                                             let take = best.as_ref().map_or(true, |current| {
-                                                let ordering = compare_values(&candidate, current).unwrap_or(Ordering::Equal);
-                                                (spec.func == WindowFunc::Min && ordering == Ordering::Less)
-                                                    || (spec.func == WindowFunc::Max && ordering == Ordering::Greater)
+                                                let ordering = compare_values(&candidate, current)
+                                                    .unwrap_or(Ordering::Equal);
+                                                (spec.func == WindowFunc::Min
+                                                    && ordering == Ordering::Less)
+                                                    || (spec.func == WindowFunc::Max
+                                                        && ordering == Ordering::Greater)
                                             });
                                             if take {
                                                 best = Some(candidate);
@@ -1338,7 +1523,11 @@ fn decode_row(bytes: &[u8], columns: &[String]) -> Result<Vec<Value>> {
     let view = RowView::new(bytes)?;
     let mut row = Vec::with_capacity(columns.len());
     for name in columns {
-        row.push(view.get(name)?.map(|value| value.to_owned()).unwrap_or(Value::Null));
+        row.push(
+            view.get(name)?
+                .map(|value| value.to_owned())
+                .unwrap_or(Value::Null),
+        );
     }
     Ok(row)
 }
@@ -1384,7 +1573,11 @@ fn time_bucket_table(table: &VectorTable, spec: &VectorBucketSpec) -> Vec<Option
             Value::Int64(number) => Some(number),
             _ => None,
         };
-        out.push(nanos.map(|nanos| spec.origin + (nanos - spec.origin).div_euclid(spec.width) * spec.width));
+        out.push(
+            nanos.map(|nanos| {
+                spec.origin + (nanos - spec.origin).div_euclid(spec.width) * spec.width
+            }),
+        );
     }
     out
 }
@@ -1440,17 +1633,26 @@ pub fn aggregate_table(
     let mut columns = group_by.to_vec();
     columns.extend(aggregates.iter().map(|(_, _, alias)| alias.clone()));
     if table.is_empty() && group_by.is_empty() {
-        let values = vec![
-            aggregates
-                .iter()
-                .map(|(func, _, _)| if *func == AggFunc::Count { Value::Int64(0) } else { Value::Null })
-                .collect(),
-        ];
+        let values = vec![aggregates
+            .iter()
+            .map(|(func, _, _)| {
+                if *func == AggFunc::Count {
+                    Value::Int64(0)
+                } else {
+                    Value::Null
+                }
+            })
+            .collect()];
         return Ok((columns, values));
     }
     let bucket_values = bucket.map(|spec| (spec.alias.clone(), time_bucket_table(table, spec)));
     let mut aggregator = VectorAggregator::new(group_by.to_vec(), aggregates);
-    aggregator.accumulate_table(table, bucket_values.as_ref().map(|(column, values)| (column.as_str(), values.as_slice())));
+    aggregator.accumulate_table(
+        table,
+        bucket_values
+            .as_ref()
+            .map(|(column, values)| (column.as_str(), values.as_slice())),
+    );
     let mut rows: Vec<Vec<Value>> = Vec::new();
     for (keys, values) in aggregator.finish() {
         let mut row = keys;
@@ -1516,7 +1718,10 @@ mod tests {
     fn batch_reset_reuses_column_capacity() {
         let mut batch = VectorBatch::new(vec!["ts".to_owned(), "v".to_owned()]);
         for index in 0..VECTOR_BATCH_SIZE {
-            batch.push_ordered(vec![Value::Timestamp(Timestamp::from_nanos(index as i64)), Value::Int64(index as i64)]);
+            batch.push_ordered(vec![
+                Value::Timestamp(Timestamp::from_nanos(index as i64)),
+                Value::Int64(index as i64),
+            ]);
         }
         assert!(batch.is_full());
         let capacity = match batch.column("ts") {
@@ -1525,7 +1730,10 @@ mod tests {
         };
         batch.reset();
         assert!(batch.is_empty());
-        assert!(matches!(batch.column("ts"), Some(ColumnVec::Timestamp { .. })));
+        assert!(matches!(
+            batch.column("ts"),
+            Some(ColumnVec::Timestamp { .. })
+        ));
         assert!(match batch.column("ts") {
             Some(ColumnVec::Timestamp { values, .. }) => values.capacity() >= capacity,
             _ => false,
@@ -1547,7 +1755,11 @@ mod tests {
     fn spec(func: WindowFunc, alias: &str) -> WindowSpec {
         WindowSpec {
             func,
-            arg: if matches!(func, WindowFunc::Sum) { Some("v".to_owned()) } else { None },
+            arg: if matches!(func, WindowFunc::Sum) {
+                Some("v".to_owned())
+            } else {
+                None
+            },
             partition_by: vec!["k".to_owned()],
             order_by: vec![("v".to_owned(), false, None)],
             frame: None,
@@ -1572,7 +1784,13 @@ mod tests {
         table.append(&batch);
         assert_eq!(table.len(), 130);
 
-        let base = vec!["k".to_owned(), "v".to_owned(), "rn".to_owned(), "rk".to_owned(), "sm".to_owned()];
+        let base = vec![
+            "k".to_owned(),
+            "v".to_owned(),
+            "rn".to_owned(),
+            "rk".to_owned(),
+            "sm".to_owned(),
+        ];
         let shared = vec![
             spec(WindowFunc::RowNumber, "rn"),
             spec(WindowFunc::Rank, "rk"),
@@ -1592,7 +1810,14 @@ mod tests {
             ..spec(WindowFunc::DenseRank, "dr")
         });
         let mut evaluator = VectorWindowEvaluator::default();
-        let base = vec!["k".to_owned(), "v".to_owned(), "rn".to_owned(), "rk".to_owned(), "sm".to_owned(), "dr".to_owned()];
+        let base = vec![
+            "k".to_owned(),
+            "v".to_owned(),
+            "rn".to_owned(),
+            "rk".to_owned(),
+            "sm".to_owned(),
+            "dr".to_owned(),
+        ];
         let _ = evaluator.evaluate(&table, &distinct, &base, &[2, 3, 4, 5])?;
         assert_eq!(evaluator.stats.permutations_built, 2);
         Ok(())

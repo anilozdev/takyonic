@@ -147,10 +147,7 @@ fn startup_and_ssl_request_lengths_are_bounded() -> Result<(), Box<dyn Error>> {
 
     use takyonic_net::{PgConfig, PgServer};
 
-    let dir = std::env::temp_dir().join(format!(
-        "takyonic-pg-startup-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("takyonic-pg-startup-{}", std::process::id()));
     fs::create_dir_all(&dir)?;
     let db = Takyonic::open(&dir)?;
     let mut server = PgServer::bind(

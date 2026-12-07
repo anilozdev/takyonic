@@ -11,8 +11,8 @@ use takyonic_storage::{ScanStats, SsTableReader, StorageEngine, StorageError};
 
 use crate::prng::{BenchRng, Zipfian};
 use crate::stats::LatencyStats;
-use crate::{cleanup_dir, temp_dir, BenchError, Counter, Measurement, Result, RunConfig, Suite};
 use crate::SuiteReport;
+use crate::{cleanup_dir, temp_dir, BenchError, Counter, Measurement, Result, RunConfig, Suite};
 
 /// Key access distribution for the mixed OLTP workload.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -51,11 +51,15 @@ impl CompactGate {
     }
 
     fn read(&self) -> RwLockReadGuard<'_, ()> {
-        self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.0
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn write(&self) -> RwLockWriteGuard<'_, ()> {
-        self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.0
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -64,7 +68,12 @@ fn key(index: usize) -> Vec<u8> {
     format!("mvcc/{index:06}").into_bytes()
 }
 
-fn select_key(distribution: KeyDistribution, n: usize, zipf: &Zipfian, rng: &mut BenchRng) -> usize {
+fn select_key(
+    distribution: KeyDistribution,
+    n: usize,
+    zipf: &Zipfian,
+    rng: &mut BenchRng,
+) -> usize {
     match distribution {
         KeyDistribution::Uniform => rng.below(n),
         KeyDistribution::Zipfian => rng.zipfian(zipf).min(n - 1),
@@ -202,12 +211,13 @@ fn stage<T, E>(name: &'static str, result: std::result::Result<T, E>) -> Result<
 where
     BenchError: From<E>,
 {
-    result.map_err(|error| {
-        BenchError::Context(name.to_owned(), Box::new(BenchError::from(error)))
-    })
+    result.map_err(|error| BenchError::Context(name.to_owned(), Box::new(BenchError::from(error))))
 }
 
-fn run_case(distribution: KeyDistribution, config: &RunConfig) -> Result<(Measurement, Measurement)> {
+fn run_case(
+    distribution: KeyDistribution,
+    config: &RunConfig,
+) -> Result<(Measurement, Measurement)> {
     let dir = temp_dir(&format!("mvcc-{distribution}"))?;
     let engine = stage("mvcc open", StorageEngine::open(&dir))?;
     let n = if config.quick { 128 } else { 1024 };
@@ -243,17 +253,18 @@ fn run_case(distribution: KeyDistribution, config: &RunConfig) -> Result<(Measur
             let engine = engine.clone();
             let seed = 0x4D56_4343 ^ (reader as u64);
             let gate = &gate;
-            reader_handles.push(scope.spawn(move || {
-                read_workload(&engine, distribution, n, reader_ops, seed, gate)
-            }));
+            reader_handles
+                .push(scope.spawn(move || {
+                    read_workload(&engine, distribution, n, reader_ops, seed, gate)
+                }));
         }
         let mut writer_handles = Vec::with_capacity(writers);
         for writer in 0..writers {
             let engine = engine.clone();
             let seed = 0x5752_4954 ^ (writer as u64);
-            writer_handles.push(scope.spawn(move || {
-                write_workload(&engine, distribution, n, writer_ops, seed)
-            }));
+            writer_handles.push(
+                scope.spawn(move || write_workload(&engine, distribution, n, writer_ops, seed)),
+            );
         }
         let maintenance =
             scope.spawn(|| background_maintenance(&engine, maintenance_cycles, pause, &gate));
@@ -276,7 +287,10 @@ fn run_case(distribution: KeyDistribution, config: &RunConfig) -> Result<(Measur
             write_stats.merge(&stats);
             conflicts += writer_conflicts;
         }
-        stage("mvcc maintenance", maintenance.join().map_err(|_| BenchError::WorkerPanic)?)?;
+        stage(
+            "mvcc maintenance",
+            maintenance.join().map_err(|_| BenchError::WorkerPanic)?,
+        )?;
         Ok((read_stats, write_stats, conflicts))
     });
     let elapsed = started.elapsed();
@@ -312,7 +326,10 @@ fn run_case(distribution: KeyDistribution, config: &RunConfig) -> Result<(Measur
         .number("cache_misses", cache.misses)
         .number("cache_entries", cache.entries)
         .number("sstables", engine_stats.sstable_count)
-        .number("compression_ratio", format!("{:.3}", storage.compression_ratio()))
+        .number(
+            "compression_ratio",
+            format!("{:.3}", storage.compression_ratio()),
+        )
         .number("disk_bytes", storage.disk_bytes);
     let writers = Measurement::new(format!("writers / {distribution}"), write_stats)
         .with_counter(Counter::number("writer_ops", writers * writer_ops))

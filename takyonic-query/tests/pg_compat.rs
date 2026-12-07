@@ -35,7 +35,8 @@ fn rows(result: QueryResult) -> (Vec<String>, Vec<Vec<Value>>) {
 #[test]
 fn virtual_pg_catalog_tables_expose_live_metadata() -> Result<(), Box<dyn Error>> {
     let (dir, db) = db()?;
-    let (_, namespaces) = rows(db.execute("SELECT nspname, nspowner FROM pg_catalog.pg_namespace ORDER BY oid")?);
+    let (_, namespaces) =
+        rows(db.execute("SELECT nspname, nspowner FROM pg_catalog.pg_namespace ORDER BY oid")?);
     assert_eq!(
         namespaces,
         vec![
@@ -45,7 +46,9 @@ fn virtual_pg_catalog_tables_expose_live_metadata() -> Result<(), Box<dyn Error>
         ]
     );
 
-    let (_, types) = rows(db.execute("SELECT oid, typname FROM pg_type WHERE oid = 20 OR oid = 1114 ORDER BY oid")?);
+    let (_, types) = rows(
+        db.execute("SELECT oid, typname FROM pg_type WHERE oid = 20 OR oid = 1114 ORDER BY oid")?,
+    );
     assert_eq!(
         types,
         vec![
@@ -54,26 +57,50 @@ fn virtual_pg_catalog_tables_expose_live_metadata() -> Result<(), Box<dyn Error>
         ]
     );
 
-    let (_, classes) = rows(db.execute("SELECT relname, relkind FROM pg_catalog.pg_class ORDER BY relname")?);
-    assert!(classes.iter().any(|row| row[0] == Value::String("users".into())
-        && row[1] == Value::String("r".into())));
-    assert!(classes.iter().any(|row| row[0] == Value::String("ix_id".into())
-        && row[1] == Value::String("i".into())));
+    let (_, classes) =
+        rows(db.execute("SELECT relname, relkind FROM pg_catalog.pg_class ORDER BY relname")?);
+    assert!(classes
+        .iter()
+        .any(|row| row[0] == Value::String("users".into()) && row[1] == Value::String("r".into())));
+    assert!(classes
+        .iter()
+        .any(|row| row[0] == Value::String("ix_id".into()) && row[1] == Value::String("i".into())));
 
-    let (_, attributes) = rows(db.execute("SELECT attname, atttypid, attnum, attnotnull FROM pg_attribute ORDER BY attnum")?);
+    let (_, attributes) = rows(db.execute(
+        "SELECT attname, atttypid, attnum, attnotnull FROM pg_attribute ORDER BY attnum",
+    )?);
     assert_eq!(
         attributes,
         vec![
-            vec![Value::String("id".into()), Value::Int64(25), Value::Int64(1), Value::Bool(true)],
-            vec![Value::String("name".into()), Value::Int64(25), Value::Int64(2), Value::Bool(false)],
-            vec![Value::String("age".into()), Value::Int64(20), Value::Int64(3), Value::Bool(false)],
+            vec![
+                Value::String("id".into()),
+                Value::Int64(25),
+                Value::Int64(1),
+                Value::Bool(true)
+            ],
+            vec![
+                Value::String("name".into()),
+                Value::Int64(25),
+                Value::Int64(2),
+                Value::Bool(false)
+            ],
+            vec![
+                Value::String("age".into()),
+                Value::Int64(20),
+                Value::Int64(3),
+                Value::Bool(false)
+            ],
         ]
     );
 
     let (_, indexes) = rows(db.execute("SELECT indnatts, indisunique, indkey FROM pg_index")?);
     assert_eq!(
         indexes,
-        vec![vec![Value::Int64(1), Value::Bool(true), Value::String("1".into())]]
+        vec![vec![
+            Value::Int64(1),
+            Value::Bool(true),
+            Value::String("1".into())
+        ]]
     );
 
     let (_, columns) = rows(db.execute("SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns ORDER BY ordinal_position")?);
@@ -90,15 +117,22 @@ fn virtual_pg_catalog_tables_expose_live_metadata() -> Result<(), Box<dyn Error>
 #[test]
 fn handshake_functions_and_casts() -> Result<(), Box<dyn Error>> {
     let (dir, db) = db()?;
-    let (columns, values) = rows(db.execute("SELECT version(), current_database(), current_schema(), current_user")?);
+    let (columns, values) =
+        rows(db.execute("SELECT version(), current_database(), current_schema(), current_user")?);
     assert_eq!(
         columns,
-        vec!["version", "current_database", "current_schema", "current_user"]
+        vec![
+            "version",
+            "current_database",
+            "current_schema",
+            "current_user"
+        ]
     );
     assert_eq!(values[0][0], Value::String(SERVER_VERSION.into()));
     assert_eq!(values[0][2], Value::String("public".into()));
 
-    let (_, cast) = rows(db.execute("SELECT '42'::int8, '7'::int4, '3.5'::float8, 'true'::bool, 'x'::text")?);
+    let (_, cast) =
+        rows(db.execute("SELECT '42'::int8, '7'::int4, '3.5'::float8, 'true'::bool, 'x'::text")?);
     assert_eq!(
         cast,
         vec![vec![
@@ -116,7 +150,9 @@ fn handshake_functions_and_casts() -> Result<(), Box<dyn Error>> {
     )?);
     assert_eq!(
         timestamp,
-        vec![vec![Value::Timestamp(Timestamp::from_nanos(1_700_000_000_000_000_000))]]
+        vec![vec![Value::Timestamp(Timestamp::from_nanos(
+            1_700_000_000_000_000_000
+        ))]]
     );
     fs::remove_dir_all(&dir)?;
     Ok(())
@@ -125,7 +161,9 @@ fn handshake_functions_and_casts() -> Result<(), Box<dyn Error>> {
 #[test]
 fn set_and_show_session_parameters() -> Result<(), Box<dyn Error>> {
     let (dir, db) = db()?;
-    assert!(db.session_command("SET client_encoding = 'UTF8'")?.is_some());
+    assert!(db
+        .session_command("SET client_encoding = 'UTF8'")?
+        .is_some());
     assert!(db.session_command("SHOW server_version")?.is_some());
     assert!(db.session_command("SELECT 1")?.is_none());
 
@@ -145,9 +183,9 @@ fn set_and_show_session_parameters() -> Result<(), Box<dyn Error>> {
 #[test]
 fn returning_supports_star_aliases_and_computed_values() -> Result<(), Box<dyn Error>> {
     let (dir, db) = db()?;
-    let (columns, inserted) = rows(db.execute(
-        "INSERT INTO users (id, name, age) VALUES ('alice', 'Alice', 30) RETURNING *",
-    )?);
+    let (columns, inserted) = rows(
+        db.execute("INSERT INTO users (id, name, age) VALUES ('alice', 'Alice', 30) RETURNING *")?,
+    );
     assert_eq!(columns, vec!["id", "name", "age"]);
     assert_eq!(
         inserted,
@@ -158,9 +196,9 @@ fn returning_supports_star_aliases_and_computed_values() -> Result<(), Box<dyn E
         ]]
     );
 
-    let (columns, updated) = rows(db.execute(
-        "UPDATE users SET age = 31 WHERE id = 'alice' RETURNING id, age AS new_age",
-    )?);
+    let (columns, updated) = rows(
+        db.execute("UPDATE users SET age = 31 WHERE id = 'alice' RETURNING id, age AS new_age")?,
+    );
     assert_eq!(columns, vec!["id", "new_age"]);
     assert_eq!(
         updated,
@@ -176,9 +214,15 @@ fn returning_supports_star_aliases_and_computed_values() -> Result<(), Box<dyn E
         QueryResult::Affected(count) => assert_eq!(count, 1),
         other => panic!("expected affected count, got {other:?}"),
     }
-    assert_eq!(db.command_tag("INSERT INTO users (id) VALUES ('x')", 1), "INSERT 0 1");
+    assert_eq!(
+        db.command_tag("INSERT INTO users (id) VALUES ('x')", 1),
+        "INSERT 0 1"
+    );
     assert_eq!(db.command_tag("DELETE FROM users", 2), "DELETE 2");
-    assert_eq!(db.describe("DELETE FROM users RETURNING id", &[])?, vec!["id"]);
+    assert_eq!(
+        db.describe("DELETE FROM users RETURNING id", &[])?,
+        vec!["id"]
+    );
     fs::remove_dir_all(&dir)?;
     Ok(())
 }

@@ -1,7 +1,7 @@
 //! Pure-Rust HNSW vector index with MVCC persistence and scalar pre-filtering.
 
-use std::collections::{BinaryHeap, HashMap};
 use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap};
 
 use takyonic_core::TableId;
 use takyonic_storage::Transaction;
@@ -408,8 +408,14 @@ impl VectorIndex {
                 continue;
             }
             let distance = self.distance(query, &node.vector)?;
-            candidates.push(Candidate { distance, index: *seed });
-            best.push(Candidate { distance, index: *seed });
+            candidates.push(Candidate {
+                distance,
+                index: *seed,
+            });
+            best.push(Candidate {
+                distance,
+                index: *seed,
+            });
             visited[*seed] = true;
         }
         while let Some(candidate) = candidates.pop() {
@@ -432,9 +438,17 @@ impl VectorIndex {
                     continue;
                 }
                 let distance = self.distance(query, &neighbor_node.vector)?;
-                if best.len() < ef || distance < best.peek().map_or(f64::INFINITY, |item| item.distance) {
-                    best.push(Candidate { distance, index: *neighbor });
-                    candidates.push(Candidate { distance, index: *neighbor });
+                if best.len() < ef
+                    || distance < best.peek().map_or(f64::INFINITY, |item| item.distance)
+                {
+                    best.push(Candidate {
+                        distance,
+                        index: *neighbor,
+                    });
+                    candidates.push(Candidate {
+                        distance,
+                        index: *neighbor,
+                    });
                     if best.len() > ef {
                         best.pop();
                     }
@@ -451,7 +465,12 @@ impl VectorIndex {
     }
 
     /// Inserts or replaces one vector and persists all touched nodes.
-    pub fn insert(&mut self, tx: &mut Transaction, record_key: &[u8], vector: &[f32]) -> Result<()> {
+    pub fn insert(
+        &mut self,
+        tx: &mut Transaction,
+        record_key: &[u8],
+        vector: &[f32],
+    ) -> Result<()> {
         if vector.len() != self.dims {
             return Err(IndexError::InvalidArgument {
                 message: format!("expected {} dimensions, got {}", self.dims, vector.len()),
@@ -495,7 +514,10 @@ impl VectorIndex {
             // even for tiny test corpora.
             let mut ranked: Vec<Candidate> = Vec::new();
             for (other, node) in self.nodes.iter().enumerate() {
-                if other == index || usize::from(layer) >= node.neighbors.len() || !allowed(&node.key) {
+                if other == index
+                    || usize::from(layer) >= node.neighbors.len()
+                    || !allowed(&node.key)
+                {
                     continue;
                 }
                 ranked.push(Candidate {
@@ -504,8 +526,13 @@ impl VectorIndex {
                 });
             }
             ranked.sort();
-            let take = ranked.len().min(self.m.max(self.ef_construction.min(ranked.len())));
-            let chosen: Vec<usize> = ranked[..take].iter().map(|candidate| candidate.index).collect();
+            let take = ranked
+                .len()
+                .min(self.m.max(self.ef_construction.min(ranked.len())));
+            let chosen: Vec<usize> = ranked[..take]
+                .iter()
+                .map(|candidate| candidate.index)
+                .collect();
             let _ = start;
             self.nodes[index].neighbors[usize::from(layer)] = chosen.clone();
             for neighbor in chosen {
@@ -642,8 +669,12 @@ fn encode_node(node: &Node, index: usize) -> Result<Vec<u8>> {
 fn decode_node(bytes: &[u8]) -> Result<(Node, usize)> {
     let mut cursor = 0;
     let read_u32 = |cursor: &mut usize| -> Result<u32> {
-        let end = cursor.checked_add(4).ok_or_else(|| IndexError::Corrupt { message: "node overflow".into() })?;
-        let slice = bytes.get(*cursor..end).ok_or_else(|| IndexError::Corrupt { message: "truncated node".into() })?;
+        let end = cursor.checked_add(4).ok_or_else(|| IndexError::Corrupt {
+            message: "node overflow".into(),
+        })?;
+        let slice = bytes.get(*cursor..end).ok_or_else(|| IndexError::Corrupt {
+            message: "truncated node".into(),
+        })?;
         *cursor = end;
         Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
     };
@@ -651,26 +682,38 @@ fn decode_node(bytes: &[u8]) -> Result<(Node, usize)> {
     let key_len = read_u32(&mut cursor)? as usize;
     let key = bytes
         .get(cursor..cursor + key_len)
-        .ok_or_else(|| IndexError::Corrupt { message: "truncated node key".into() })?
+        .ok_or_else(|| IndexError::Corrupt {
+            message: "truncated node key".into(),
+        })?
         .to_vec();
     cursor += key_len;
     let dims = read_u32(&mut cursor)? as usize;
     let mut vector = Vec::with_capacity(dims);
     for _ in 0..dims {
         let end = cursor + 4;
-        let slice = bytes.get(cursor..end).ok_or_else(|| IndexError::Corrupt { message: "truncated vector".into() })?;
+        let slice = bytes.get(cursor..end).ok_or_else(|| IndexError::Corrupt {
+            message: "truncated vector".into(),
+        })?;
         vector.push(f32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]));
         cursor = end;
     }
-    let level = *bytes.get(cursor).ok_or_else(|| IndexError::Corrupt { message: "truncated level".into() })?;
+    let level = *bytes.get(cursor).ok_or_else(|| IndexError::Corrupt {
+        message: "truncated level".into(),
+    })?;
     cursor += 1;
-    let layers = *bytes.get(cursor).ok_or_else(|| IndexError::Corrupt { message: "truncated layers".into() })?;
+    let layers = *bytes.get(cursor).ok_or_else(|| IndexError::Corrupt {
+        message: "truncated layers".into(),
+    })?;
     cursor += 1;
     let mut neighbors = Vec::with_capacity(layers as usize);
     for _ in 0..layers {
         let count = u16::from_le_bytes([
-            *bytes.get(cursor).ok_or_else(|| IndexError::Corrupt { message: "truncated neighbors".into() })?,
-            *bytes.get(cursor + 1).ok_or_else(|| IndexError::Corrupt { message: "truncated neighbors".into() })?,
+            *bytes.get(cursor).ok_or_else(|| IndexError::Corrupt {
+                message: "truncated neighbors".into(),
+            })?,
+            *bytes.get(cursor + 1).ok_or_else(|| IndexError::Corrupt {
+                message: "truncated neighbors".into(),
+            })?,
         ]) as usize;
         cursor += 2;
         let mut layer = Vec::with_capacity(count);
@@ -679,7 +722,15 @@ fn decode_node(bytes: &[u8]) -> Result<(Node, usize)> {
         }
         neighbors.push(layer);
     }
-    Ok((Node { key: key.clone(), vector, level, neighbors }, index))
+    Ok((
+        Node {
+            key: key.clone(),
+            vector,
+            level,
+            neighbors,
+        },
+        index,
+    ))
 }
 
 #[cfg(test)]
@@ -706,8 +757,12 @@ mod tests {
     #[test]
     fn unrolled_kernels_match_naive_metrics() -> Result<()> {
         for dims in [1_usize, 7, 8, 9, 16, 33, 128] {
-            let left: Vec<f32> = (0..dims).map(|index| (index as f32) * 0.125 - 1.0).collect();
-            let right: Vec<f32> = (0..dims).map(|index| (index as f32) * -0.25 + 0.5).collect();
+            let left: Vec<f32> = (0..dims)
+                .map(|index| (index as f32) * 0.125 - 1.0)
+                .collect();
+            let right: Vec<f32> = (0..dims)
+                .map(|index| (index as f32) * -0.25 + 0.5)
+                .collect();
             let mut dot = 0.0_f64;
             let mut left_norm = 0.0_f64;
             let mut right_norm = 0.0_f64;
@@ -725,9 +780,16 @@ mod tests {
             } else {
                 1.0 - dot / (left_norm.sqrt() * right_norm.sqrt())
             };
-            assert!((DistanceMetric::L2.distance(&left, &right)? - squared.sqrt()).abs() <= TOLERANCE);
-            assert!((DistanceMetric::Cosine.distance(&left, &right)? - expected_cosine).abs() <= TOLERANCE);
-            assert!((DistanceMetric::InnerProduct.distance(&left, &right)? + dot).abs() <= TOLERANCE);
+            assert!(
+                (DistanceMetric::L2.distance(&left, &right)? - squared.sqrt()).abs() <= TOLERANCE
+            );
+            assert!(
+                (DistanceMetric::Cosine.distance(&left, &right)? - expected_cosine).abs()
+                    <= TOLERANCE
+            );
+            assert!(
+                (DistanceMetric::InnerProduct.distance(&left, &right)? + dot).abs() <= TOLERANCE
+            );
         }
         Ok(())
     }
@@ -773,7 +835,10 @@ mod tests {
     fn metrics_are_directional_and_ordered() -> Result<()> {
         assert!((DistanceMetric::L2.distance(&[0.0, 0.0], &[3.0, 4.0])? - 5.0).abs() <= TOLERANCE);
         assert!(DistanceMetric::Cosine.distance(&[1.0, 0.0], &[-1.0, 0.0])? > 1.9);
-        assert!((DistanceMetric::InnerProduct.distance(&[1.0, 2.0], &[3.0, 4.0])? + 11.0).abs() <= TOLERANCE);
+        assert!(
+            (DistanceMetric::InnerProduct.distance(&[1.0, 2.0], &[3.0, 4.0])? + 11.0).abs()
+                <= TOLERANCE
+        );
         Ok(())
     }
 

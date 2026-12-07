@@ -54,10 +54,14 @@ impl ShardRouter {
             if bytes[index] == b':' {
                 let start = (0..index)
                     .rev()
-                    .find(|position| !bytes[*position].is_ascii_alphanumeric() && bytes[*position] != b'_')
+                    .find(|position| {
+                        !bytes[*position].is_ascii_alphanumeric() && bytes[*position] != b'_'
+                    })
                     .map_or(0, |position| position + 1);
                 let end = (index + 1..bytes.len())
-                    .find(|position| !bytes[*position].is_ascii_alphanumeric() && bytes[*position] != b'_')
+                    .find(|position| {
+                        !bytes[*position].is_ascii_alphanumeric() && bytes[*position] != b'_'
+                    })
                     .unwrap_or(bytes.len());
                 if start < index && end > index + 1 {
                     return Some(String::from_utf8_lossy(&bytes[index + 1..end]).into_owned());
@@ -140,7 +144,9 @@ impl Cluster {
     fn shard(&self, sql: &str) -> Result<&Takyonic> {
         self.shards
             .get(self.router.route(sql))
-            .ok_or_else(|| NetError::Raft { message: "shard out of range".into() })
+            .ok_or_else(|| NetError::Raft {
+                message: "shard out of range".into(),
+            })
     }
 
     /// Forwards a statement to its shard leader.
@@ -181,8 +187,16 @@ mod tests {
         assert_eq!(router.len(), 4);
         assert_eq!(router.shard_for("alice"), router.shard_for("alice"));
         assert!(router.shard_for("alice") < 4);
-        assert_eq!(router.key_from_sql("SELECT * FROM users:alice").as_deref(), Some("alice"));
-        assert_eq!(router.key_from_sql("SELECT * FROM users WHERE id = 'bob'").as_deref(), Some("bob"));
+        assert_eq!(
+            router.key_from_sql("SELECT * FROM users:alice").as_deref(),
+            Some("alice")
+        );
+        assert_eq!(
+            router
+                .key_from_sql("SELECT * FROM users WHERE id = 'bob'")
+                .as_deref(),
+            Some("bob")
+        );
         assert_eq!(router.route("CREATE TABLE t FLEXIBLE (id STRING)"), 0);
         assert_eq!(ShardRouter::new(0).len(), 1);
     }

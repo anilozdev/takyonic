@@ -10,10 +10,8 @@ static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn temp() -> Result<PathBuf, Box<dyn Error>> {
     let id = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "takyonic-block-cache-{}-{id}",
-        std::process::id()
-    ));
+    let path =
+        std::env::temp_dir().join(format!("takyonic-block-cache-{}-{id}", std::process::id()));
     std::fs::create_dir_all(&path)?;
     Ok(path)
 }
@@ -29,7 +27,10 @@ fn get_with_borrows_from_memtable_and_sstable() -> Result<(), Box<dyn Error>> {
     }
     {
         let tx = engine.begin_read_only();
-        assert_eq!(tx.get_with(b"borrowed", |bytes| bytes.to_vec())?, Some(vec![1, 2, 3]));
+        assert_eq!(
+            tx.get_with(b"borrowed", |bytes| bytes.to_vec())?,
+            Some(vec![1, 2, 3])
+        );
         assert_eq!(tx.get_with(b"absent", |bytes| bytes.len())?, None);
         tx.rollback()?;
     }
@@ -89,8 +90,14 @@ fn repeated_sstable_point_lookups_hit_the_block_cache() -> Result<(), Box<dyn Er
     let after = engine.block_cache_stats()?;
     assert!(after.entries > 0, "no blocks cached: {after:?}");
     assert!(after.hits > 0, "no cache hits: {after:?}");
-    assert!(after.bytes <= 16 * 1024 * 1024, "cache exceeded bound: {after:?}");
-    assert!(after.entries <= 256, "cache exceeded entry bound: {after:?}");
+    assert!(
+        after.bytes <= 16 * 1024 * 1024,
+        "cache exceeded bound: {after:?}"
+    );
+    assert!(
+        after.entries <= 256,
+        "cache exceeded entry bound: {after:?}"
+    );
 
     let sst_stats = {
         let tx = engine.begin_read_only();

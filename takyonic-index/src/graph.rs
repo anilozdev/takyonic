@@ -43,17 +43,23 @@ fn edge_value(peer: &[u8], label: &str, props: &[(String, Value)]) -> Result<Vec
 fn decode_edge_value(bytes: &[u8]) -> Result<EdgeRecord> {
     let view = RecordView::new(bytes)?;
     if view.len() < 2 || view.len() % 2 != 0 {
-        return Err(IndexError::Corrupt { message: "bad edge record".into() });
+        return Err(IndexError::Corrupt {
+            message: "bad edge record".into(),
+        });
     }
     let peer = view
         .get(0)?
         .as_bytes()
-        .ok_or_else(|| IndexError::Corrupt { message: "edge peer is not bytes".into() })?
+        .ok_or_else(|| IndexError::Corrupt {
+            message: "edge peer is not bytes".into(),
+        })?
         .to_vec();
     let label = view
         .get(1)?
         .as_str()
-        .ok_or_else(|| IndexError::Corrupt { message: "edge label is not a string".into() })?
+        .ok_or_else(|| IndexError::Corrupt {
+            message: "edge label is not a string".into(),
+        })?
         .to_owned();
     let mut props = Vec::new();
     let mut index = 2;
@@ -61,7 +67,9 @@ fn decode_edge_value(bytes: &[u8]) -> Result<EdgeRecord> {
         let name = view
             .get(index)?
             .as_str()
-            .ok_or_else(|| IndexError::Corrupt { message: "edge property name".into() })?
+            .ok_or_else(|| IndexError::Corrupt {
+                message: "edge property name".into(),
+            })?
             .to_owned();
         props.push((name, view.get(index + 1)?.to_owned()));
         index += 2;
@@ -298,7 +306,8 @@ mod tests {
     }
 
     #[test]
-    fn diamond_multihop_deduplicates_convergent_frontiers() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn diamond_multihop_deduplicates_convergent_frontiers(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
         let dir = temp()?;
         let engine = StorageEngine::open(&dir)?;
         let graph = GraphIndex::new();
@@ -312,11 +321,23 @@ mod tests {
         }
         let tx = engine.begin_read_only();
         let steps = [
-            GraphStep { label: "to".to_owned(), reverse: false, target_table: None },
-            GraphStep { label: "to".to_owned(), reverse: false, target_table: None },
+            GraphStep {
+                label: "to".to_owned(),
+                reverse: false,
+                target_table: None,
+            },
+            GraphStep {
+                label: "to".to_owned(),
+                reverse: false,
+                target_table: None,
+            },
         ];
         let reached = graph.multi_hop(&tx, b"a", &steps)?;
-        assert_eq!(reached, vec![b"d".to_vec()], "diamond must not repeat node d");
+        assert_eq!(
+            reached,
+            vec![b"d".to_vec()],
+            "diamond must not repeat node d"
+        );
         tx.rollback()?;
         drop(engine);
         std::fs::remove_dir_all(&dir)?;
@@ -324,7 +345,8 @@ mod tests {
     }
 
     #[test]
-    fn relate_traverse_rollback_and_cascade_cleanup() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn relate_traverse_rollback_and_cascade_cleanup(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
         let dir = temp()?;
         let engine = StorageEngine::open(&dir)?;
         let graph = GraphIndex::new();
@@ -334,7 +356,13 @@ mod tests {
 
         {
             let mut tx = engine.begin_read_write();
-            graph.relate(&mut tx, &alice, "follows", &bob, &[("since".into(), Value::Int64(2020))])?;
+            graph.relate(
+                &mut tx,
+                &alice,
+                "follows",
+                &bob,
+                &[("since".into(), Value::Int64(2020))],
+            )?;
             graph.relate(&mut tx, &bob, "follows", &carol, &[])?;
             // Rolled-back edge must never become visible.
             graph.relate(&mut tx, &carol, "follows", &alice, &[])?;
@@ -342,7 +370,13 @@ mod tests {
         }
         {
             let mut tx = engine.begin_read_write();
-            graph.relate(&mut tx, &alice, "follows", &bob, &[("since".into(), Value::Int64(2020))])?;
+            graph.relate(
+                &mut tx,
+                &alice,
+                "follows",
+                &bob,
+                &[("since".into(), Value::Int64(2020))],
+            )?;
             graph.relate(&mut tx, &bob, "follows", &carol, &[])?;
             tx.commit()?;
         }
@@ -354,8 +388,16 @@ mod tests {
             &tx,
             &alice,
             &[
-                GraphStep { label: "follows".into(), reverse: false, target_table: None },
-                GraphStep { label: "follows".into(), reverse: false, target_table: None },
+                GraphStep {
+                    label: "follows".into(),
+                    reverse: false,
+                    target_table: None,
+                },
+                GraphStep {
+                    label: "follows".into(),
+                    reverse: false,
+                    target_table: None,
+                },
             ],
         )?;
         assert_eq!(hops, vec![carol.clone()]);
@@ -363,8 +405,16 @@ mod tests {
             &tx,
             &carol,
             &[
-                GraphStep { label: "follows".into(), reverse: true, target_table: None },
-                GraphStep { label: "follows".into(), reverse: true, target_table: None },
+                GraphStep {
+                    label: "follows".into(),
+                    reverse: true,
+                    target_table: None,
+                },
+                GraphStep {
+                    label: "follows".into(),
+                    reverse: true,
+                    target_table: None,
+                },
             ],
         )?;
         assert_eq!(back, vec![alice.clone()]);

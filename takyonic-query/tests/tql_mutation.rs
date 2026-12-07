@@ -8,19 +8,24 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use takyonic_core::{Mutator, QueryArena, Timestamp, Value};
 use takyonic_query::{
-    bind_parameters, Ast, Compiler, PlanKind, PrattParser, QueryEngine, QueryError,
-    MAX_PARSE_DEPTH,
+    bind_parameters, Ast, Compiler, PlanKind, PrattParser, QueryEngine, QueryError, MAX_PARSE_DEPTH,
 };
 
 static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn db() -> Result<(PathBuf, QueryEngine), Box<dyn Error>> {
-    let dir = std::env::temp_dir().join(format!("takyonic-tql-mutation-{}-{id}", std::process::id(), id = DIR_COUNTER.fetch_add(1, Ordering::Relaxed)));
+    let dir = std::env::temp_dir().join(format!(
+        "takyonic-tql-mutation-{}-{id}",
+        std::process::id(),
+        id = DIR_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
     fs::create_dir_all(&dir)?;
     let engine = QueryEngine::open(&dir)?;
     engine.execute("CREATE TABLE users HYBRID (id STRING, name STRING, age INT, vec VECTOR)")?;
     engine.execute("CREATE UNIQUE INDEX ix_id ON users (id)")?;
-    engine.execute("CREATE TABLE events FLEXIBLE (id STRING, ts TIMESTAMP, value INT, category STRING)")?;
+    engine.execute(
+        "CREATE TABLE events FLEXIBLE (id STRING, ts TIMESTAMP, value INT, category STRING)",
+    )?;
     engine.execute("CREATE TABLE docs FLEXIBLE (id STRING, body STRING)")?;
     engine.execute("CREATE FULLTEXT INDEX ix_body ON docs (body)")?;
     Ok((dir, engine))
@@ -65,7 +70,10 @@ fn examine(engine: &QueryEngine, text: &[u8]) {
     if let Ok(ast) = Ast::new(&arena, root) {
         if let Ok(plan) = engine.plan(&ast, root) {
             let _ = Compiler::compile(&plan);
-            if let PlanKind::Select { filter: Some(expr), .. } = &plan.kind {
+            if let PlanKind::Select {
+                filter: Some(expr), ..
+            } = &plan.kind
+            {
                 let _ = format!("{expr:?}");
             }
         }
@@ -90,7 +98,11 @@ fn tql_survives_5120_mutations() -> Result<(), Box<dyn Error>> {
 #[test]
 fn deep_nesting_returns_syntax_error() -> Result<(), Box<dyn Error>> {
     let (dir, _engine) = db()?;
-    for depth in [MAX_PARSE_DEPTH as usize + 1, MAX_PARSE_DEPTH as usize * 8, 10_000] {
+    for depth in [
+        MAX_PARSE_DEPTH as usize + 1,
+        MAX_PARSE_DEPTH as usize * 8,
+        10_000,
+    ] {
         let mut sql = String::from("SELECT ");
         sql.push_str(&"(".repeat(depth));
         sql.push('1');

@@ -46,7 +46,9 @@ impl TcpClient {
         self.stream.flush()?;
         let response = self.read_frame()?;
         if response.request_id != request_id {
-            return Err(NetError::Protocol { message: "request id mismatch".into() });
+            return Err(NetError::Protocol {
+                message: "request id mismatch".into(),
+            });
         }
         match response.kind {
             MessageType::ResultSet => Ok(response.payload.to_vec()),

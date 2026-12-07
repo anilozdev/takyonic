@@ -8,16 +8,16 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::block_cache::{BlockCache, BlockCacheStats};
-use crate::compaction::{Compactor, CompactionResult};
+use crate::compaction::{CompactionResult, Compactor};
 use crate::compress::CompressionCodec;
 use crate::error::{Result, StorageError};
 use crate::memtable::MemTable;
 use crate::mvcc::{TransactionId, TransactionKind, TransactionManager};
+use crate::snapshot::SnapshotData;
 use crate::sstable::{
     SsEntry, SsTableBuilder, SsTableMeta, SsTableReader, SsTableStats, ValueSlice,
     DEFAULT_BLOCK_SIZE,
 };
-use crate::snapshot::SnapshotData;
 use crate::wal::{
     CommittedRecord, GroupCommitConfig, GroupCommitStats, SyntheticDelay, WalOp, WalReader,
     WalWriter, DEFAULT_SEGMENT_BYTES,
@@ -267,12 +267,11 @@ impl EngineInner {
                 std::thread::yield_now();
                 group = self.lock_group()?;
             } else {
-                let (guard, _) = self
-                    .group_cv
-                    .wait_timeout(group, remaining)
-                    .map_err(|_| StorageError::InvalidTransactionState {
+                let (guard, _) = self.group_cv.wait_timeout(group, remaining).map_err(|_| {
+                    StorageError::InvalidTransactionState {
                         message: "group commit condvar poisoned".to_owned(),
-                    })?;
+                    }
+                })?;
                 group = guard;
             }
         }
@@ -292,17 +291,23 @@ impl EngineInner {
         self.apply_batch(batch)?;
 
         let (lock, cv) = &*own_slot;
-        let mut result = lock.lock().map_err(|_| StorageError::InvalidTransactionState {
-            message: "commit slot poisoned".to_owned(),
-        })?;
-        while result.is_none() {
-            result = cv.wait(result).map_err(|_| StorageError::InvalidTransactionState {
-                message: "commit slot condvar poisoned".to_owned(),
+        let mut result = lock
+            .lock()
+            .map_err(|_| StorageError::InvalidTransactionState {
+                message: "commit slot poisoned".to_owned(),
             })?;
+        while result.is_none() {
+            result = cv
+                .wait(result)
+                .map_err(|_| StorageError::InvalidTransactionState {
+                    message: "commit slot condvar poisoned".to_owned(),
+                })?;
         }
-        result.take().ok_or_else(|| StorageError::InvalidTransactionState {
-            message: "missing commit outcome".to_owned(),
-        })?
+        result
+            .take()
+            .ok_or_else(|| StorageError::InvalidTransactionState {
+                message: "missing commit outcome".to_owned(),
+            })?
     }
 
     fn apply_batch(&self, batch: Vec<PendingCommit>) -> Result<()> {
@@ -330,9 +335,11 @@ impl EngineInner {
                 }),
             };
             let (lock, cv) = &*pending.slot;
-            let mut slot = lock.lock().map_err(|_| StorageError::InvalidTransactionState {
-                message: "commit slot poisoned".to_owned(),
-            })?;
+            let mut slot = lock
+                .lock()
+                .map_err(|_| StorageError::InvalidTransactionState {
+                    message: "commit slot poisoned".to_owned(),
+                })?;
             *slot = Some(result);
             cv.notify_all();
         }
@@ -341,10 +348,7 @@ impl EngineInner {
 
     /// Returns `(reserved_ts, optional_conflict)` per batch member or an error
     /// message shared by the whole batch.
-    fn apply_batch_inner(
-        &self,
-        batch: &[PendingCommit],
-    ) -> Vec<BatchOutcome> {
+    fn apply_batch_inner(&self, batch: &[PendingCommit]) -> Vec<BatchOutcome> {
         let mut timestamps: Vec<Option<u64>> = Vec::with_capacity(batch.len());
         let mut conflicts: Vec<Option<(Vec<u8>, u64, u64)>> = Vec::with_capacity(batch.len());
         {
@@ -355,14 +359,19 @@ impl EngineInner {
                 }
             };
             for pending in batch {
-                match TransactionManager::check_conflicts(&commits, &pending.keys, pending.read_ts) {
+                match TransactionManager::check_conflicts(&commits, &pending.keys, pending.read_ts)
+                {
                     Ok(()) => {
                         let ts = self.manager.reserve_commit_ts();
                         TransactionManager::record_commits(&mut commits, &pending.keys, ts);
                         timestamps.push(Some(ts));
                         conflicts.push(None);
                     }
-                    Err(StorageError::WriteConflict { key, snapshot_ts, current_ts }) => {
+                    Err(StorageError::WriteConflict {
+                        key,
+                        snapshot_ts,
+                        current_ts,
+                    }) => {
                         timestamps.push(None);
                         conflicts.push(Some((key, snapshot_ts, current_ts)));
                     }
@@ -380,7 +389,9 @@ impl EngineInner {
                 Err(error) => return vec![Err(error.to_string()); batch.len()],
             };
             for (index, pending) in batch.iter().enumerate() {
-                let Some(ts) = timestamps[index] else { continue };
+                let Some(ts) = timestamps[index] else {
+                    continue;
+                };
                 let mut entries = Vec::with_capacity(pending.writes.len());
                 for (key, value) in &pending.writes {
                     let (op, bytes) = match value {
@@ -449,18 +460,36 @@ impl EngineInner {
         let tables = {
             let state = self.lock_state()?;
             if let Some(entry) = state.active.get(key, read_ts) {
-                Self::consider(&mut best, entry.key, entry.value, entry.commit_ts, entry.lsn);
+                Self::consider(
+                    &mut best,
+                    entry.key,
+                    entry.value,
+                    entry.commit_ts,
+                    entry.lsn,
+                );
             }
             for table in &state.immutable {
                 if let Some(entry) = table.get(key, read_ts) {
-                    Self::consider(&mut best, entry.key, entry.value, entry.commit_ts, entry.lsn);
+                    Self::consider(
+                        &mut best,
+                        entry.key,
+                        entry.value,
+                        entry.commit_ts,
+                        entry.lsn,
+                    );
                 }
             }
             state.tables.clone()
         };
         for table in tables {
             if let Some(entry) = table.get(key, read_ts)? {
-                Self::consider(&mut best, &entry.key, entry.value.as_deref(), entry.commit_ts, entry.lsn);
+                Self::consider(
+                    &mut best,
+                    &entry.key,
+                    entry.value.as_deref(),
+                    entry.commit_ts,
+                    entry.lsn,
+                );
             }
         }
         Ok(best)
@@ -493,7 +522,9 @@ impl EngineInner {
             for table in &state.immutable {
                 if let Some(entry) = table.get(key, read_ts) {
                     match entry.value {
-                        Some(value) => consider(&mut best, entry.commit_ts, Visible::Borrowed(value)),
+                        Some(value) => {
+                            consider(&mut best, entry.commit_ts, Visible::Borrowed(value))
+                        }
                         None => consider(&mut best, entry.commit_ts, Visible::Tombstone),
                     }
                 }
@@ -641,7 +672,10 @@ impl StorageEngine {
     }
 
     /// Opens a database with a custom MemTable flush threshold in bytes.
-    pub fn with_flush_threshold(path: impl AsRef<Path>, _memtable_threshold: usize) -> Result<Self> {
+    pub fn with_flush_threshold(
+        path: impl AsRef<Path>,
+        _memtable_threshold: usize,
+    ) -> Result<Self> {
         Self::open_with_config_and_threshold(path, StorageConfig::default(), _memtable_threshold)
     }
 
@@ -677,11 +711,7 @@ impl StorageEngine {
         }
         wal_reader.truncate_torn_tails(&replay)?;
 
-        let segment_id = wal_reader
-            .segment_ids()?
-            .last()
-            .copied()
-            .unwrap_or(0);
+        let segment_id = wal_reader.segment_ids()?.last().copied().unwrap_or(0);
         let mut wal = WalWriter::open(&dir, segment_id, DEFAULT_SEGMENT_BYTES)?;
         wal.set_next_lsn(max_lsn.saturating_add(1));
 
@@ -781,13 +811,13 @@ impl StorageEngine {
     ///
     /// Returns `None` when there is nothing durable to flush.
     pub fn flush(&self) -> Result<Option<SsTableMeta>> {
-        let _flush_guard = self
-            .inner
-            .flush_lock
-            .lock()
-            .map_err(|_| StorageError::InvalidTransactionState {
-                message: "flush lock poisoned".to_owned(),
-            })?;
+        let _flush_guard =
+            self.inner
+                .flush_lock
+                .lock()
+                .map_err(|_| StorageError::InvalidTransactionState {
+                    message: "flush lock poisoned".to_owned(),
+                })?;
 
         // Rotate first so new writes cannot land in a segment we are about to
         // delete after the flush becomes durable.
@@ -837,8 +867,11 @@ impl StorageEngine {
         if inputs.is_empty() {
             return Ok(None);
         }
-        let mut compactor = Compactor::new(&self.inner.dir, self.inner.next_table_id.load(Ordering::Acquire))
-            .with_compression(self.inner.config.compression);
+        let mut compactor = Compactor::new(
+            &self.inner.dir,
+            self.inner.next_table_id.load(Ordering::Acquire),
+        )
+        .with_compression(self.inner.config.compression);
         let low_water_mark = self.inner.manager.low_water_mark();
         let keep_base_for_snapshot = self.inner.manager.active_read_count() > 0;
         let result = compactor.compact(&inputs, low_water_mark, 1, keep_base_for_snapshot)?;
@@ -888,13 +921,13 @@ impl StorageEngine {
     /// the MVCC clock; no process restart is required.
     pub fn install_snapshot(&self, bytes: &[u8]) -> Result<u64> {
         let snapshot = SnapshotData::from_bytes(bytes)?;
-        let _flush_guard = self
-            .inner
-            .flush_lock
-            .lock()
-            .map_err(|_| StorageError::InvalidTransactionState {
-                message: "flush lock poisoned".to_owned(),
-            })?;
+        let _flush_guard =
+            self.inner
+                .flush_lock
+                .lock()
+                .map_err(|_| StorageError::InvalidTransactionState {
+                    message: "flush lock poisoned".to_owned(),
+                })?;
 
         // Rotate to a fresh WAL segment and delete all older segments.
         let old_segment = self.inner.lock_wal()?.rotate()? - 1;
@@ -909,7 +942,11 @@ impl StorageEngine {
             }
             old
         };
-        let files: Vec<PathBuf> = old.tables.iter().map(|reader| reader.path().to_path_buf()).collect();
+        let files: Vec<PathBuf> = old
+            .tables
+            .iter()
+            .map(|reader| reader.path().to_path_buf())
+            .collect();
         drop(old);
         for path in files {
             let _ = fs::remove_file(path);
@@ -1036,7 +1073,10 @@ impl Transaction {
                 return Ok(value.clone());
             }
         }
-        Ok(self.inner.get_committed(key, self.tx.read_ts)?.and_then(|entry| entry.value))
+        Ok(self
+            .inner
+            .get_committed(key, self.tx.read_ts)?
+            .and_then(|entry| entry.value))
     }
 
     /// Reads one value without cloning it, decoding directly from borrowed
@@ -1211,13 +1251,17 @@ impl Transaction {
             self.inner.run_batch(slot)
         } else {
             let (lock, cv) = &*slot;
-            let mut outcome = lock.lock().map_err(|_| StorageError::InvalidTransactionState {
-                message: "commit slot poisoned".to_owned(),
-            })?;
-            while outcome.is_none() {
-                outcome = cv.wait(outcome).map_err(|_| StorageError::InvalidTransactionState {
-                    message: "commit slot condvar poisoned".to_owned(),
+            let mut outcome = lock
+                .lock()
+                .map_err(|_| StorageError::InvalidTransactionState {
+                    message: "commit slot poisoned".to_owned(),
                 })?;
+            while outcome.is_none() {
+                outcome = cv
+                    .wait(outcome)
+                    .map_err(|_| StorageError::InvalidTransactionState {
+                        message: "commit slot condvar poisoned".to_owned(),
+                    })?;
             }
             match outcome.take() {
                 Some(result) => result,
@@ -1267,7 +1311,8 @@ pub fn merge_entries(entries: &[SsEntry], read_ts: u64) -> Vec<SsEntry> {
             continue;
         }
         let replace = best.get(&entry.key).map_or(true, |current| {
-            entry.commit_ts > current.commit_ts || (entry.commit_ts == current.commit_ts && entry.lsn > current.lsn)
+            entry.commit_ts > current.commit_ts
+                || (entry.commit_ts == current.commit_ts && entry.lsn > current.lsn)
         });
         if replace {
             best.insert(entry.key.clone(), entry.clone());
@@ -1290,9 +1335,24 @@ mod tests {
         };
         assert!(entry.is_tombstone());
         let entries = vec![
-            SsEntry { key: b"k".to_vec(), value: Some(b"old".to_vec()), commit_ts: 1, lsn: 1 },
-            SsEntry { key: b"k".to_vec(), value: Some(b"new".to_vec()), commit_ts: 3, lsn: 2 },
-            SsEntry { key: b"k".to_vec(), value: Some(b"future".to_vec()), commit_ts: 9, lsn: 3 },
+            SsEntry {
+                key: b"k".to_vec(),
+                value: Some(b"old".to_vec()),
+                commit_ts: 1,
+                lsn: 1,
+            },
+            SsEntry {
+                key: b"k".to_vec(),
+                value: Some(b"new".to_vec()),
+                commit_ts: 3,
+                lsn: 2,
+            },
+            SsEntry {
+                key: b"k".to_vec(),
+                value: Some(b"future".to_vec()),
+                commit_ts: 9,
+                lsn: 3,
+            },
         ];
         let merged = merge_entries(&entries, 5);
         assert_eq!(merged.len(), 1);

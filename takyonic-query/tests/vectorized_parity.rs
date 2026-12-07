@@ -14,7 +14,8 @@ static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn temp(tag: &str) -> Result<PathBuf, Box<dyn Error>> {
     let id = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("takyonic-vector-{tag}-{}-{id}", std::process::id()));
+    let path =
+        std::env::temp_dir().join(format!("takyonic-vector-{tag}-{}-{id}", std::process::id()));
     fs::create_dir_all(&path)?;
     Ok(path)
 }
@@ -83,8 +84,13 @@ fn compare_all(rows_count: usize) -> Result<(), Box<dyn Error>> {
     assert!(!row.vectorization_enabled());
 
     let explain = vector.explain("SELECT TIME_BUCKET('60 seconds', ts) AS bucket, COUNT(*) AS n FROM telemetry GROUP BY bucket")?;
-    assert!(explain.starts_with("VectorTimeBucketAgg"), "plan: {explain}");
-    let explain = vector.explain("SELECT id, ROW_NUMBER() OVER (PARTITION BY device_id ORDER BY ts) AS rn FROM telemetry")?;
+    assert!(
+        explain.starts_with("VectorTimeBucketAgg"),
+        "plan: {explain}"
+    );
+    let explain = vector.explain(
+        "SELECT id, ROW_NUMBER() OVER (PARTITION BY device_id ORDER BY ts) AS rn FROM telemetry",
+    )?;
     assert!(explain.starts_with("VectorWindowEval"), "plan: {explain}");
 
     let queries = [

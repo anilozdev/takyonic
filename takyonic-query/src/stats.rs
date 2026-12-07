@@ -6,7 +6,7 @@ use takyonic_core::Value;
 use takyonic_storage::{StorageEngine, StorageError};
 
 use crate::cache::MetadataCache;
-use crate::catalog::{stats_key, Catalog, table_record_prefix};
+use crate::catalog::{stats_key, table_record_prefix, Catalog};
 use crate::error::{QueryError, Result};
 use crate::row::RowView;
 
@@ -73,7 +73,11 @@ impl HyperLogLog {
         let alpha = 0.7213 / (1.0 + 1.079 / HLL_REGISTERS as f64);
         let raw = alpha * (HLL_REGISTERS * HLL_REGISTERS) as f64 / harmonic;
         if raw <= 2.5 * HLL_REGISTERS as f64 {
-            let zeroes = self.registers.iter().filter(|register| **register == 0).count();
+            let zeroes = self
+                .registers
+                .iter()
+                .filter(|register| **register == 0)
+                .count();
             if zeroes > 0 {
                 return ((HLL_REGISTERS as f64) * (HLL_REGISTERS as f64 / zeroes as f64).ln())
                     .round() as u64;
@@ -90,9 +94,7 @@ impl HyperLogLog {
 
     /// Decodes a serialised sketch.
     pub fn from_bytes(bytes: &[u8; HLL_REGISTERS]) -> Self {
-        Self {
-            registers: *bytes,
-        }
+        Self { registers: *bytes }
     }
 
     /// Merges another sketch into this one (register-wise maximum).
@@ -217,18 +219,20 @@ impl EquiDepthHistogram {
             let min = f64::from_le_bytes(read_array(bytes, at)?);
             let max = f64::from_le_bytes(read_array(bytes, at + 8)?);
             let rows = u64::from_le_bytes(read_array(bytes, at + 16)?);
-            buckets.push(HistogramBucket { min, max, count: rows });
+            buckets.push(HistogramBucket {
+                min,
+                max,
+                count: rows,
+            });
         }
         Ok(Self { buckets })
     }
 }
 
 fn read_array(bytes: &[u8], at: usize) -> Result<[u8; 8]> {
-    let slice = bytes
-        .get(at..at + 8)
-        .ok_or_else(|| QueryError::Semantic {
-            message: "truncated histogram value".to_owned(),
-        })?;
+    let slice = bytes.get(at..at + 8).ok_or_else(|| QueryError::Semantic {
+        message: "truncated histogram value".to_owned(),
+    })?;
     let mut out = [0_u8; 8];
     out.copy_from_slice(slice);
     Ok(out)
@@ -281,19 +285,25 @@ impl TableStats {
         out.extend_from_slice(&STATS_MAGIC);
         out.push(STATS_VERSION);
         out.extend_from_slice(&self.row_count.to_le_bytes());
-        let count = u32::try_from(self.fields.len())
-            .map_err(|_| QueryError::Internal { message: "too many stat fields".into() })?;
+        let count = u32::try_from(self.fields.len()).map_err(|_| QueryError::Internal {
+            message: "too many stat fields".into(),
+        })?;
         out.extend_from_slice(&count.to_le_bytes());
         for field in &self.fields {
-            let name_len = u32::try_from(field.name.len())
-                .map_err(|_| QueryError::Internal { message: "stat field name too long".into() })?;
+            let name_len = u32::try_from(field.name.len()).map_err(|_| QueryError::Internal {
+                message: "stat field name too long".into(),
+            })?;
             out.extend_from_slice(&name_len.to_le_bytes());
             out.extend_from_slice(field.name.as_bytes());
             out.extend_from_slice(&field.null_count.to_le_bytes());
             out.extend_from_slice(&field.hll.to_bytes());
-            let histogram = field.histogram.as_ref().map_or_else(Vec::new, EquiDepthHistogram::to_bytes);
-            let hist_len = u32::try_from(histogram.len())
-                .map_err(|_| QueryError::Internal { message: "histogram too large".into() })?;
+            let histogram = field
+                .histogram
+                .as_ref()
+                .map_or_else(Vec::new, EquiDepthHistogram::to_bytes);
+            let hist_len = u32::try_from(histogram.len()).map_err(|_| QueryError::Internal {
+                message: "histogram too large".into(),
+            })?;
             out.extend_from_slice(&hist_len.to_le_bytes());
             out.extend_from_slice(&histogram);
         }
@@ -327,7 +337,11 @@ impl TableStats {
             let histogram = if hist_len == 0 {
                 None
             } else {
-                Some(EquiDepthHistogram::from_bytes(take_bytes(bytes, &mut cursor, hist_len)?)?)
+                Some(EquiDepthHistogram::from_bytes(take_bytes(
+                    bytes,
+                    &mut cursor,
+                    hist_len,
+                )?)?)
             };
             fields.push(FieldStats {
                 name,
@@ -350,12 +364,16 @@ impl TableStats {
 }
 
 fn take_bytes<'a>(bytes: &'a [u8], cursor: &mut usize, len: usize) -> Result<&'a [u8]> {
-    let end = cursor.checked_add(len).ok_or_else(|| QueryError::Semantic {
-        message: "statistics length overflow".to_owned(),
-    })?;
-    let slice = bytes.get(*cursor..end).ok_or_else(|| QueryError::Semantic {
-        message: "truncated statistics record".to_owned(),
-    })?;
+    let end = cursor
+        .checked_add(len)
+        .ok_or_else(|| QueryError::Semantic {
+            message: "statistics length overflow".to_owned(),
+        })?;
+    let slice = bytes
+        .get(*cursor..end)
+        .ok_or_else(|| QueryError::Semantic {
+            message: "truncated statistics record".to_owned(),
+        })?;
     *cursor = end;
     Ok(slice)
 }
@@ -468,7 +486,9 @@ impl StatsStore {
                 field.histogram = Some(EquiDepthHistogram::build(&values, 16));
             }
         }
-        stats.fields.sort_by(|left, right| left.name.cmp(&right.name));
+        stats
+            .fields
+            .sort_by(|left, right| left.name.cmp(&right.name));
         self.save(&stats)?;
         Ok(stats)
     }
@@ -487,7 +507,9 @@ impl StatsStore {
                 }
                 field.hll.insert(&value_fingerprint(name, value));
             }
-            stats.fields.sort_by(|left, right| left.name.cmp(&right.name));
+            stats
+                .fields
+                .sort_by(|left, right| left.name.cmp(&right.name));
             match self.save(&stats) {
                 Ok(()) => return Ok(()),
                 Err(QueryError::Storage(StorageError::WriteConflict { .. })) => continue,
@@ -514,7 +536,9 @@ impl StatsStore {
             return Ok(0.5);
         };
         if kind == PredicateKind::NotEqual {
-            return Ok((1.0 - self.selectivity(stats, field_name, PredicateKind::Equal, value)?).max(0.01));
+            return Ok(
+                (1.0 - self.selectivity(stats, field_name, PredicateKind::Equal, value)?).max(0.01),
+            );
         }
         if let (Some(histogram), Some(number)) = (&field.histogram, numeric_value(value)) {
             let estimated = match kind {

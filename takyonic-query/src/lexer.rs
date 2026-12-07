@@ -59,7 +59,11 @@ impl Span {
 
 impl fmt::Display for Span {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{} ({}..{})", self.line, self.column, self.start, self.end)
+        write!(
+            f,
+            "{}:{} ({}..{})",
+            self.line, self.column, self.start, self.end
+        )
     }
 }
 
@@ -563,8 +567,8 @@ impl<'a> Lexer<'a> {
                     self.advance();
                 }
                 let text = self.slice(start);
-                let kind = TokenKind::keyword(&text.to_ascii_uppercase())
-                    .unwrap_or(TokenKind::Ident);
+                let kind =
+                    TokenKind::keyword(&text.to_ascii_uppercase()).unwrap_or(TokenKind::Ident);
                 tokens.push(self.token(kind, start, span_start));
                 continue;
             }
@@ -638,10 +642,12 @@ impl<'a> Lexer<'a> {
                         span: Span::new(start, self.pos, span_start.0, span_start.1),
                     });
                 }
-                let text = std::str::from_utf8(&self.input[content_start..self.pos])
-                    .map_err(|_| QueryError::Lex {
-                        message: "string literal is not valid UTF-8".to_owned(),
-                        span: Span::new(start, self.pos, span_start.0, span_start.1),
+                let text =
+                    std::str::from_utf8(&self.input[content_start..self.pos]).map_err(|_| {
+                        QueryError::Lex {
+                            message: "string literal is not valid UTF-8".to_owned(),
+                            span: Span::new(start, self.pos, span_start.0, span_start.1),
+                        }
                     })?;
                 tokens.push(Token {
                     kind: TokenKind::StringLit,
@@ -772,11 +778,7 @@ impl<'a> Lexer<'a> {
             match self.input.get(self.pos) {
                 Some(byte) if byte.is_ascii_whitespace() => self.advance(),
                 Some(b'-') if self.input.get(self.pos + 1) == Some(&b'-') => {
-                    while self
-                        .input
-                        .get(self.pos)
-                        .is_some_and(|byte| *byte != b'\n')
-                    {
+                    while self.input.get(self.pos).is_some_and(|byte| *byte != b'\n') {
                         self.advance();
                     }
                 }
@@ -802,7 +804,10 @@ mod tests {
     fn tokens_borrow_the_source_and_carry_spans() {
         let source = "SELECT a, b FROM users WHERE id = 'alice' AND age >= 18;";
         let tokens = Lexer::new(source).tokenize().expect("tokenize");
-        assert_eq!(tokens.first().map(|token| token.kind), Some(TokenKind::Select));
+        assert_eq!(
+            tokens.first().map(|token| token.kind),
+            Some(TokenKind::Select)
+        );
         assert!(tokens
             .iter()
             .any(|token| token.kind == TokenKind::Ident && token.text == "users"));

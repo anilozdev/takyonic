@@ -133,8 +133,9 @@ impl Frame<'_> {
                 message: "payload exceeds protocol limit".to_owned(),
             });
         }
-        let len = u32::try_from(payload.len())
-            .map_err(|_| NetError::Protocol { message: "payload too long".into() })?;
+        let len = u32::try_from(payload.len()).map_err(|_| NetError::Protocol {
+            message: "payload too long".into(),
+        })?;
         let mut out = Vec::with_capacity(HEADER_SIZE + payload.len() + 4);
         out.extend_from_slice(&WIRE_MAGIC);
         out.push(WIRE_VERSION);
@@ -150,13 +151,19 @@ impl Frame<'_> {
     /// Validates and decodes one complete frame.
     pub fn decode(bytes: &[u8]) -> Result<Frame<'_>> {
         if bytes.len() > MAX_TKYN_FRAME_BYTES {
-            return Err(NetError::Protocol { message: "frame too long".into() });
+            return Err(NetError::Protocol {
+                message: "frame too long".into(),
+            });
         }
         if bytes.len() < HEADER_SIZE + 4 {
-            return Err(NetError::Protocol { message: "frame too short".into() });
+            return Err(NetError::Protocol {
+                message: "frame too short".into(),
+            });
         }
         if bytes[0..4] != WIRE_MAGIC {
-            return Err(NetError::Protocol { message: "bad frame magic".into() });
+            return Err(NetError::Protocol {
+                message: "bad frame magic".into(),
+            });
         }
         if bytes[4] != WIRE_VERSION {
             return Err(NetError::Protocol {
@@ -169,20 +176,31 @@ impl Frame<'_> {
         ]);
         let payload_len = u32::from_le_bytes([bytes[14], bytes[15], bytes[16], bytes[17]]) as usize;
         if payload_len > MAX_PAYLOAD {
-            return Err(NetError::Protocol { message: "payload too long".into() });
+            return Err(NetError::Protocol {
+                message: "payload too long".into(),
+            });
         }
         let end = HEADER_SIZE
             .checked_add(payload_len)
             .and_then(|value| value.checked_add(4))
-            .ok_or_else(|| NetError::Protocol { message: "length overflow".into() })?;
+            .ok_or_else(|| NetError::Protocol {
+                message: "length overflow".into(),
+            })?;
         if bytes.len() < end {
-            return Err(NetError::Protocol { message: "truncated frame".into() });
+            return Err(NetError::Protocol {
+                message: "truncated frame".into(),
+            });
         }
         if bytes.len() > end {
-            return Err(NetError::Protocol { message: "trailing bytes after frame".into() });
+            return Err(NetError::Protocol {
+                message: "trailing bytes after frame".into(),
+            });
         }
         let expected = u32::from_le_bytes([
-            bytes[end - 4], bytes[end - 3], bytes[end - 2], bytes[end - 1],
+            bytes[end - 4],
+            bytes[end - 3],
+            bytes[end - 2],
+            bytes[end - 1],
         ]);
         let actual = crc32(&bytes[..end - 4]);
         if expected != actual {
@@ -226,8 +244,9 @@ pub fn encode_sql(sql: &str) -> Vec<u8> {
 
 /// Decodes a SQL statement payload.
 pub fn decode_sql(payload: &[u8]) -> Result<&str> {
-    std::str::from_utf8(payload)
-        .map_err(|_| NetError::Protocol { message: "SQL payload is not UTF-8".into() })
+    std::str::from_utf8(payload).map_err(|_| NetError::Protocol {
+        message: "SQL payload is not UTF-8".into(),
+    })
 }
 
 const TAG_NULL: u8 = 0;
@@ -242,30 +261,31 @@ const TAG_VECTOR: u8 = 8;
 const TAG_DECIMAL: u8 = 9;
 
 fn push_u32(out: &mut Vec<u8>, value: usize) -> Result<()> {
-    let encoded = u32::try_from(value)
-        .map_err(|_| NetError::Protocol { message: "value too long".into() })?;
+    let encoded = u32::try_from(value).map_err(|_| NetError::Protocol {
+        message: "value too long".into(),
+    })?;
     out.extend_from_slice(&encoded.to_le_bytes());
     Ok(())
 }
 
 fn take_u32(bytes: &[u8], cursor: &mut usize) -> Result<usize> {
-    let end = cursor
-        .checked_add(4)
-        .ok_or_else(|| NetError::Protocol { message: "length overflow".into() })?;
-    let slice = bytes
-        .get(*cursor..end)
-        .ok_or_else(|| NetError::Protocol { message: "truncated value".into() })?;
+    let end = cursor.checked_add(4).ok_or_else(|| NetError::Protocol {
+        message: "length overflow".into(),
+    })?;
+    let slice = bytes.get(*cursor..end).ok_or_else(|| NetError::Protocol {
+        message: "truncated value".into(),
+    })?;
     *cursor = end;
     Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]) as usize)
 }
 
 fn take<const N: usize>(bytes: &[u8], cursor: &mut usize) -> Result<[u8; N]> {
-    let end = cursor
-        .checked_add(N)
-        .ok_or_else(|| NetError::Protocol { message: "length overflow".into() })?;
-    let slice = bytes
-        .get(*cursor..end)
-        .ok_or_else(|| NetError::Protocol { message: "truncated value".into() })?;
+    let end = cursor.checked_add(N).ok_or_else(|| NetError::Protocol {
+        message: "length overflow".into(),
+    })?;
+    let slice = bytes.get(*cursor..end).ok_or_else(|| NetError::Protocol {
+        message: "truncated value".into(),
+    })?;
     let mut out = [0_u8; N];
     out.copy_from_slice(slice);
     *cursor = end;
@@ -326,23 +346,27 @@ pub fn encode_value(value: &Value, out: &mut Vec<u8>) -> Result<()> {
 
 /// Decodes one `Value` from a result-set payload.
 pub fn decode_value(bytes: &[u8], cursor: &mut usize) -> Result<Value> {
-    let tag = *bytes
-        .get(*cursor)
-        .ok_or_else(|| NetError::Protocol { message: "missing value tag".into() })?;
+    let tag = *bytes.get(*cursor).ok_or_else(|| NetError::Protocol {
+        message: "missing value tag".into(),
+    })?;
     *cursor += 1;
     Ok(match tag {
         TAG_NULL => Value::Null,
         TAG_BOOL => Value::Bool(take::<1>(bytes, cursor)?[0] != 0),
         TAG_INT => Value::Int64(i64::from_le_bytes(take::<8>(bytes, cursor)?)),
-        TAG_FLOAT => Value::Float64(f64::from_bits(u64::from_le_bytes(take::<8>(bytes, cursor)?))),
+        TAG_FLOAT => Value::Float64(f64::from_bits(u64::from_le_bytes(take::<8>(
+            bytes, cursor,
+        )?))),
         TAG_STRING => {
             let len = take_u32(bytes, cursor)?;
-            let text = std::str::from_utf8(
-                bytes
-                    .get(*cursor..*cursor + len)
-                    .ok_or_else(|| NetError::Protocol { message: "truncated string".into() })?,
-            )
-            .map_err(|_| NetError::Protocol { message: "invalid UTF-8 string".into() })?;
+            let text = std::str::from_utf8(bytes.get(*cursor..*cursor + len).ok_or_else(|| {
+                NetError::Protocol {
+                    message: "truncated string".into(),
+                }
+            })?)
+            .map_err(|_| NetError::Protocol {
+                message: "invalid UTF-8 string".into(),
+            })?;
             *cursor += len;
             Value::String(text.to_owned())
         }
@@ -350,18 +374,24 @@ pub fn decode_value(bytes: &[u8], cursor: &mut usize) -> Result<Value> {
             let len = take_u32(bytes, cursor)?;
             let raw = bytes
                 .get(*cursor..*cursor + len)
-                .ok_or_else(|| NetError::Protocol { message: "truncated bytes".into() })?
+                .ok_or_else(|| NetError::Protocol {
+                    message: "truncated bytes".into(),
+                })?
                 .to_vec();
             *cursor += len;
             Value::Bytes(raw)
         }
-        TAG_TIMESTAMP => Value::Timestamp(Timestamp::from_nanos(i64::from_le_bytes(take::<8>(bytes, cursor)?))),
+        TAG_TIMESTAMP => Value::Timestamp(Timestamp::from_nanos(i64::from_le_bytes(take::<8>(
+            bytes, cursor,
+        )?))),
         TAG_RECORD_ID => {
             let table = u32::from_le_bytes(take::<4>(bytes, cursor)?);
             let len = take_u32(bytes, cursor)?;
             let key = bytes
                 .get(*cursor..*cursor + len)
-                .ok_or_else(|| NetError::Protocol { message: "truncated record key".into() })?
+                .ok_or_else(|| NetError::Protocol {
+                    message: "truncated record key".into(),
+                })?
                 .to_vec();
             *cursor += len;
             Value::RecordId(RecordId::new(TableId::new(table), key))
@@ -378,9 +408,11 @@ pub fn decode_value(bytes: &[u8], cursor: &mut usize) -> Result<Value> {
         TAG_DECIMAL => {
             let mantissa = i128::from_le_bytes(take::<16>(bytes, cursor)?);
             let scale = take::<1>(bytes, cursor)?[0];
-            Value::Decimal(Decimal::new(mantissa, scale).map_err(|err| NetError::Protocol {
-                message: format!("invalid decimal: {err}"),
-            })?)
+            Value::Decimal(
+                Decimal::new(mantissa, scale).map_err(|err| NetError::Protocol {
+                    message: format!("invalid decimal: {err}"),
+                })?,
+            )
         }
         other => {
             return Err(NetError::Protocol {
@@ -416,12 +448,14 @@ pub fn decode_rows(bytes: &[u8]) -> Result<(Vec<String>, Vec<Vec<Value>>)> {
     let mut columns = Vec::with_capacity(column_count);
     for _ in 0..column_count {
         let len = take_u32(bytes, &mut cursor)?;
-        let name = std::str::from_utf8(
-            bytes
-                .get(cursor..cursor + len)
-                .ok_or_else(|| NetError::Protocol { message: "truncated column".into() })?,
-        )
-        .map_err(|_| NetError::Protocol { message: "invalid column name".into() })?;
+        let name = std::str::from_utf8(bytes.get(cursor..cursor + len).ok_or_else(|| {
+            NetError::Protocol {
+                message: "truncated column".into(),
+            }
+        })?)
+        .map_err(|_| NetError::Protocol {
+            message: "invalid column name".into(),
+        })?;
         cursor += len;
         columns.push(name.to_owned());
     }
@@ -438,7 +472,9 @@ pub fn decode_rows(bytes: &[u8]) -> Result<(Vec<String>, Vec<Vec<Value>>)> {
         rows.push(row);
     }
     if cursor != bytes.len() {
-        return Err(NetError::Protocol { message: "trailing result bytes".into() });
+        return Err(NetError::Protocol {
+            message: "trailing result bytes".into(),
+        });
     }
     Ok((columns, rows))
 }
@@ -468,7 +504,9 @@ pub fn encode_result(result: &takyonic_query::QueryResult) -> Result<Vec<u8>> {
 
 /// Decodes a `ResultSet` payload produced by [`encode_result`].
 pub fn decode_result(payload: &[u8]) -> Result<takyonic_query::QueryResult> {
-    let tag = *payload.first().ok_or_else(|| NetError::Protocol { message: "empty result".into() })?;
+    let tag = *payload.first().ok_or_else(|| NetError::Protocol {
+        message: "empty result".into(),
+    })?;
     match tag {
         RESULT_ROWS => {
             let (columns, rows) = decode_rows(&payload[1..])?;

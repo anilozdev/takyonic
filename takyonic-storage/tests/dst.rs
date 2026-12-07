@@ -38,10 +38,8 @@ impl Lcg {
 
 fn temp_dir(seed: u64) -> BoxResult<PathBuf> {
     let id = DST_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "takyonic-dst-{seed}-{}-{id}",
-        std::process::id()
-    ));
+    let path =
+        std::env::temp_dir().join(format!("takyonic-dst-{seed}-{}-{id}", std::process::id()));
     fs::create_dir_all(&path)?;
     Ok(path)
 }
@@ -153,7 +151,10 @@ fn seeded_crashes_torn_tails_and_random_delays_preserve_committed_data() -> BoxR
         }
 
         let replay = WalReader::open(&dir)?.replay()?;
-        assert!(!replay.torn_segments.is_empty(), "seed {seed}: no torn tail observed");
+        assert!(
+            !replay.torn_segments.is_empty(),
+            "seed {seed}: no torn tail observed"
+        );
 
         let reopened = StorageEngine::with_flush_threshold(&dir, 1 << 20)?;
         verify_committed(&reopened, &expected)?;

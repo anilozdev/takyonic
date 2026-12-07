@@ -77,7 +77,10 @@ impl Client {
         }
         let mut body = vec![0_u8; length as usize - 4];
         self.stream.read_exact(&mut body)?;
-        Ok(Message { tag: header[0], body })
+        Ok(Message {
+            tag: header[0],
+            body,
+        })
     }
 
     fn until(&mut self, tag: u8) -> BoxResult<Vec<Message>> {
@@ -166,7 +169,9 @@ fn data_rows(messages: &[Message]) -> Vec<Vec<String>> {
             if length < 0 {
                 row.push("NULL".to_owned());
             } else {
-                let end = position.saturating_add(length as usize).min(message.body.len());
+                let end = position
+                    .saturating_add(length as usize)
+                    .min(message.body.len());
                 row.push(String::from_utf8_lossy(&message.body[position..end]).into_owned());
                 position = end;
             }
@@ -177,7 +182,10 @@ fn data_rows(messages: &[Message]) -> Vec<Vec<String>> {
 }
 
 fn value(messages: &[Message]) -> Option<String> {
-    data_rows(messages).first().and_then(|row| row.first()).cloned()
+    data_rows(messages)
+        .first()
+        .and_then(|row| row.first())
+        .cloned()
 }
 
 fn status(messages: &[Message]) -> Option<u8> {
@@ -207,10 +215,7 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn temp_dir() -> BoxResult<PathBuf> {
     let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "takyonic-hermitage-{}-{id}",
-        std::process::id()
-    ));
+    let path = std::env::temp_dir().join(format!("takyonic-hermitage-{}-{id}", std::process::id()));
     if path.exists() {
         fs::remove_dir_all(&path)?;
     }
@@ -237,7 +242,11 @@ impl Fixture {
         )?;
         let address = server.address()?;
         server.start()?;
-        Ok(Self { dir, server, address })
+        Ok(Self {
+            dir,
+            server,
+            address,
+        })
     }
 
     fn setup(&self, sql: &str) -> BoxResult<()> {
@@ -301,7 +310,10 @@ fn g0_dirty_write_is_isolated_and_conflict_uses_40001() -> BoxResult<()> {
     assert_eq!(status(&first_commit), Some(b'E'));
 
     let mut client = Client::connect(fixture.address)?;
-    assert_eq!(value(&client.simple("SELECT val FROM g0 WHERE id = 'r'")?).as_deref(), Some("2"));
+    assert_eq!(
+        value(&client.simple("SELECT val FROM g0 WHERE id = 'r'")?).as_deref(),
+        Some("2")
+    );
     Ok(())
 }
 
@@ -460,7 +472,10 @@ fn p4_lost_update_is_prevented_with_40001() -> BoxResult<()> {
         move || -> ThreadResult<Vec<Message>> {
             let mut client = Client::connect(address)?;
             client.simple("BEGIN")?;
-            assert_eq!(value(&client.simple("SELECT val FROM p4 WHERE id = 'counter'")?).as_deref(), Some("0"));
+            assert_eq!(
+                value(&client.simple("SELECT val FROM p4 WHERE id = 'counter'")?).as_deref(),
+                Some("0")
+            );
             barrier.wait();
             client.simple("UPDATE p4 SET val = val + 1 WHERE id = 'counter'")?;
             let commit = client.simple("COMMIT")?;
@@ -475,7 +490,10 @@ fn p4_lost_update_is_prevented_with_40001() -> BoxResult<()> {
         move || -> ThreadResult<Vec<Message>> {
             let mut client = Client::connect(address)?;
             client.simple("BEGIN")?;
-            assert_eq!(value(&client.simple("SELECT val FROM p4 WHERE id = 'counter'")?).as_deref(), Some("0"));
+            assert_eq!(
+                value(&client.simple("SELECT val FROM p4 WHERE id = 'counter'")?).as_deref(),
+                Some("0")
+            );
             barrier.wait();
             client.simple("UPDATE p4 SET val = val + 1 WHERE id = 'counter'")?;
             commit_barrier.wait();
@@ -490,7 +508,10 @@ fn p4_lost_update_is_prevented_with_40001() -> BoxResult<()> {
     assert_code(&second_commit, "40001", "P4 lost update must abort");
 
     let mut client = Client::connect(fixture.address)?;
-    assert_eq!(value(&client.simple("SELECT val FROM p4 WHERE id = 'counter'")?).as_deref(), Some("1"));
+    assert_eq!(
+        value(&client.simple("SELECT val FROM p4 WHERE id = 'counter'")?).as_deref(),
+        Some("1")
+    );
     Ok(())
 }
 
@@ -509,7 +530,10 @@ fn g2_item_write_skew_commits_both_disjoint_updates() -> BoxResult<()> {
         move || -> ThreadResult<Vec<Message>> {
             let mut client = Client::connect(address)?;
             client.simple("BEGIN")?;
-            assert_eq!(value(&client.simple("SELECT val FROM g2 WHERE id = '1'")?).as_deref(), Some("0"));
+            assert_eq!(
+                value(&client.simple("SELECT val FROM g2 WHERE id = '1'")?).as_deref(),
+                Some("0")
+            );
             barrier.wait();
             client.simple("UPDATE g2 SET val = 1 WHERE id = '1'")?;
             commit_barrier.wait();
@@ -523,7 +547,10 @@ fn g2_item_write_skew_commits_both_disjoint_updates() -> BoxResult<()> {
         move || -> ThreadResult<Vec<Message>> {
             let mut client = Client::connect(address)?;
             client.simple("BEGIN")?;
-            assert_eq!(value(&client.simple("SELECT val FROM g2 WHERE id = '2'")?).as_deref(), Some("0"));
+            assert_eq!(
+                value(&client.simple("SELECT val FROM g2 WHERE id = '2'")?).as_deref(),
+                Some("0")
+            );
             barrier.wait();
             client.simple("UPDATE g2 SET val = 1 WHERE id = '2'")?;
             client.simple("COMMIT")?;
@@ -550,7 +577,10 @@ fn transaction_modes_and_read_only_enforcement() -> BoxResult<()> {
     let begin = client.simple("BEGIN ISOLATION LEVEL SERIALIZABLE READ ONLY")?;
     assert_ok(&begin, "BEGIN SERIALIZABLE READ ONLY");
     assert_eq!(status(&begin), Some(b'T'));
-    assert_eq!(value(&client.simple("SHOW transaction_isolation")?).as_deref(), Some("serializable"));
+    assert_eq!(
+        value(&client.simple("SHOW transaction_isolation")?).as_deref(),
+        Some("serializable")
+    );
     let rejected = client.simple("INSERT INTO modes (id, val) VALUES ('a', 1)")?;
     assert_code(&rejected, "25006", "INSERT in READ ONLY transaction");
     assert_eq!(status(&rejected), Some(b'E'));
@@ -558,19 +588,27 @@ fn transaction_modes_and_read_only_enforcement() -> BoxResult<()> {
 
     let begin = client.simple("BEGIN READ WRITE ISOLATION LEVEL REPEATABLE READ")?;
     assert_ok(&begin, "BEGIN READ WRITE ISOLATION LEVEL REPEATABLE READ");
-    assert_eq!(value(&client.simple("SHOW transaction_isolation")?).as_deref(), Some("repeatable read"));
+    assert_eq!(
+        value(&client.simple("SHOW transaction_isolation")?).as_deref(),
+        Some("repeatable read")
+    );
     let accepted = client.simple("INSERT INTO modes (id, val) VALUES ('a', 1)")?;
     assert_ok(&accepted, "INSERT in READ WRITE transaction");
     assert_eq!(status(&client.simple("COMMIT")?), Some(b'I'));
 
-    let set = client.simple("SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY")?;
+    let set = client.simple(
+        "SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY",
+    )?;
     assert_ok(&set, "SET SESSION CHARACTERISTICS AS TRANSACTION");
     assert_eq!(
         value(&client.simple("SHOW default_transaction_isolation")?).as_deref(),
         Some("read committed")
     );
     assert_eq!(status(&client.simple("BEGIN")?), Some(b'T'));
-    assert_eq!(value(&client.simple("SHOW transaction_isolation")?).as_deref(), Some("read committed"));
+    assert_eq!(
+        value(&client.simple("SHOW transaction_isolation")?).as_deref(),
+        Some("read committed")
+    );
     assert_code(
         &client.simple("UPDATE modes SET val = 2 WHERE id = 'a'")?,
         "25006",
@@ -580,7 +618,11 @@ fn transaction_modes_and_read_only_enforcement() -> BoxResult<()> {
 
     // Extended Query must enforce the same access mode.
     assert_eq!(status(&client.extended("BEGIN READ ONLY")?), Some(b'T'));
-    assert_code(&client.extended("INSERT INTO modes (id, val) VALUES ('b', 2)")?, "25006", "extended READ ONLY");
+    assert_code(
+        &client.extended("INSERT INTO modes (id, val) VALUES ('b', 2)")?,
+        "25006",
+        "extended READ ONLY",
+    );
     assert_eq!(status(&client.simple("ROLLBACK")?), Some(b'I'));
     Ok(())
 }
@@ -617,12 +659,10 @@ fn concurrent_transfers_conserve_total_balance() -> BoxResult<()> {
                 let to = (from + 1) % ACCOUNTS;
                 loop {
                     client.simple("BEGIN")?;
-                    let read_from = client.simple(&format!(
-                        "SELECT bal FROM accounts WHERE id = '{from}'"
-                    ))?;
-                    let read_to = client.simple(&format!(
-                        "SELECT bal FROM accounts WHERE id = '{to}'"
-                    ))?;
+                    let read_from =
+                        client.simple(&format!("SELECT bal FROM accounts WHERE id = '{from}'"))?;
+                    let read_to =
+                        client.simple(&format!("SELECT bal FROM accounts WHERE id = '{to}'"))?;
                     let from_balance = value(&read_from)
                         .and_then(|text| text.parse::<i64>().ok())
                         .ok_or("missing source balance")?;
@@ -669,8 +709,14 @@ fn concurrent_transfers_conserve_total_balance() -> BoxResult<()> {
         .iter()
         .map(|row| row[0].parse::<i64>().unwrap_or(i64::MIN))
         .sum();
-    assert_eq!(total, ACCOUNTS as i64 * 100, "total balance must be conserved");
-    assert!(rows.iter().all(|row| row[0].parse::<i64>().unwrap_or(-1) >= 0));
+    assert_eq!(
+        total,
+        ACCOUNTS as i64 * 100,
+        "total balance must be conserved"
+    );
+    assert!(rows
+        .iter()
+        .all(|row| row[0].parse::<i64>().unwrap_or(-1) >= 0));
     println!("transfer stress: {retries} serialization retries, total balance {total}");
     Ok(())
 }

@@ -80,19 +80,15 @@ impl MetadataCache {
     }
 
     fn read(&self) -> Result<RwLockReadGuard<'_, CacheContents>> {
-        self.contents
-            .read()
-            .map_err(|_| QueryError::Internal {
-                message: "metadata cache read lock poisoned".to_owned(),
-            })
+        self.contents.read().map_err(|_| QueryError::Internal {
+            message: "metadata cache read lock poisoned".to_owned(),
+        })
     }
 
     fn write(&self) -> Result<RwLockWriteGuard<'_, CacheContents>> {
-        self.contents
-            .write()
-            .map_err(|_| QueryError::Internal {
-                message: "metadata cache write lock poisoned".to_owned(),
-            })
+        self.contents.write().map_err(|_| QueryError::Internal {
+            message: "metadata cache write lock poisoned".to_owned(),
+        })
     }
 
     fn resolve<T: Clone>(

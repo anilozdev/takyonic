@@ -27,6 +27,14 @@ cargo build --release --features simd
 cargo test --workspace --features simd
 ```
 
+The same default and `--features simd` checks are enforced by
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) on pushes to `main` and
+`v*` tags and on pull requests. CI verifies the six-crate dependency DAG,
+formatting, `cargo check`, clippy `-D warnings`, rustdoc `-D warnings`, the full
+test suite (including `slt_harness` and `hermitage`) on Linux, Windows and
+macOS (x86_64 AVX2/AVX-512 and ARM64 NEON), plus release CLI `--version` /
+`--help` smoke checks. Run `cargo fmt --all -- --check` locally before pushing.
+
 The workspace has **no third-party dependencies**: every crate uses only `std`
 and other workspace crates. Default builds `#![forbid(unsafe_code)]` globally;
 the opt-in `simd` feature confines all `std::arch` intrinsics to one internal

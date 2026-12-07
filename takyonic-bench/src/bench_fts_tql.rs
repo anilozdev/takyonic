@@ -126,16 +126,15 @@ pub fn run(config: &RunConfig) -> Result<SuiteReport> {
     let mut query_rng = BenchRng::new(0x5155_4552);
     let mut terms = Vec::with_capacity(query_count);
     for _ in 0..query_count {
-        let tokens: Vec<&str> = texts[query_rng.below(documents)].split_whitespace().collect();
+        let tokens: Vec<&str> = texts[query_rng.below(documents)]
+            .split_whitespace()
+            .collect();
         let first = tokens.first().map_or("term00", |value| *value);
         let second = tokens.get(1).map_or("term01", |value| *value);
         terms.push(format!("{first} {second}"));
     }
 
-    let sample = format!(
-        "SELECT id FROM docs WHERE body @@ '{}' LIMIT 10",
-        terms[0]
-    );
+    let sample = format!("SELECT id FROM docs WHERE body @@ '{}' LIMIT 10", terms[0]);
     ensure_plan(&db, &sample, "FtsBm25Scan")?;
     // Warm the epoch-cached posting snapshot before timing the steady state.
     black_box(db.execute(&sample)?);
@@ -168,8 +167,7 @@ pub fn run(config: &RunConfig) -> Result<SuiteReport> {
     }
     point_gets.set_elapsed(point_started.elapsed());
     measurements.push(
-        Measurement::new("TQL PointGet (record key)", point_gets)
-            .number("queries", query_count),
+        Measurement::new("TQL PointGet (record key)", point_gets).number("queries", query_count),
     );
 
     let scan_sql = "SELECT id FROM docs WHERE category = 'cat-3'";
@@ -180,9 +178,7 @@ pub fn run(config: &RunConfig) -> Result<SuiteReport> {
         execute_measured(&db, scan_sql, &mut scans)?;
     }
     scans.set_elapsed(scan_started.elapsed());
-    measurements.push(
-        Measurement::new("TQL IndexOnlyScan", scans).number("queries", query_count),
-    );
+    measurements.push(Measurement::new("TQL IndexOnlyScan", scans).number("queries", query_count));
 
     db.execute("CREATE TABLE users FLEXIBLE (id STRING, name STRING)")?;
     let users = if config.quick { 16 } else { 96 };
@@ -227,7 +223,9 @@ pub fn run(config: &RunConfig) -> Result<SuiteReport> {
 
     let cache = db.engine().cache_stats();
     for measurement in &mut measurements {
-        measurement.counters.push(Counter::number("cache_hits", cache.hits));
+        measurement
+            .counters
+            .push(Counter::number("cache_hits", cache.hits));
         measurement
             .counters
             .push(Counter::number("catalog_fills", cache.catalog_fills));

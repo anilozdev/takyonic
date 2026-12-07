@@ -44,7 +44,9 @@ struct Message {
 
 impl Message {
     fn text(&self) -> String {
-        String::from_utf8_lossy(&self.body).trim_end_matches('\0').to_owned()
+        String::from_utf8_lossy(&self.body)
+            .trim_end_matches('\0')
+            .to_owned()
     }
 }
 
@@ -84,7 +86,10 @@ impl Client {
         }
         let mut body = vec![0_u8; len - 4];
         self.stream.read_exact(&mut body)?;
-        Ok(Message { tag: header[0], body })
+        Ok(Message {
+            tag: header[0],
+            body,
+        })
     }
 
     fn until(&mut self, tag: u8) -> Result<Vec<Message>, Box<dyn Error>> {
@@ -183,10 +188,12 @@ fn simple_query_join_cte_and_upsert() -> Result<(), Box<dyn Error>> {
     let (mut server, address) = server(&dir)?;
     let mut client = Client::connect(address)?;
 
-    let joined = client.simple("SELECT u.name, e.value FROM users u JOIN events e ON u.id = e.user_id")?;
+    let joined =
+        client.simple("SELECT u.name, e.value FROM users u JOIN events e ON u.id = e.user_id")?;
     assert_eq!(joined.iter().filter(|m| m.tag == b'D').count(), 2);
 
-    let left = client.simple("SELECT u.name, e.value FROM users u LEFT JOIN events e ON u.id = e.user_id")?;
+    let left = client
+        .simple("SELECT u.name, e.value FROM users u LEFT JOIN events e ON u.id = e.user_id")?;
     assert_eq!(left.iter().filter(|m| m.tag == b'D').count(), 2);
 
     let cte = client.simple("WITH a AS (SELECT id, name FROM users) SELECT name FROM a")?;
@@ -200,7 +207,9 @@ fn simple_query_join_cte_and_upsert() -> Result<(), Box<dyn Error>> {
 
     let updated = client.simple("INSERT INTO users (id, name, hits) VALUES ('x', 'Alice', 99) ON CONFLICT (name) DO UPDATE SET hits = EXCLUDED.hits WHERE users.hits < 50 RETURNING *")?;
     assert_eq!(updated.iter().filter(|m| m.tag == b'D').count(), 1);
-    assert!(updated.iter().any(|m| m.tag == b'C' && m.text() == "INSERT 0 1"));
+    assert!(updated
+        .iter()
+        .any(|m| m.tag == b'C' && m.text() == "INSERT 0 1"));
 
     drop(client);
     server.shutdown();
@@ -219,11 +228,16 @@ fn extended_query_upsert_returning() -> Result<(), Box<dyn Error>> {
                ON CONFLICT (name) DO UPDATE SET hits = EXCLUDED.hits RETURNING *";
     client.parse("upsert", sql)?;
     let described = client.describe("upsert")?;
-    assert!(described.iter().any(|m| m.tag == b'T'), "RETURNING must describe rows: {described:?}");
+    assert!(
+        described.iter().any(|m| m.tag == b'T'),
+        "RETURNING must describe rows: {described:?}"
+    );
     client.bind("p", "upsert")?;
     let executed = client.execute("p")?;
     assert_eq!(executed.iter().filter(|m| m.tag == b'D').count(), 1);
-    assert!(executed.iter().any(|m| m.tag == b'C' && m.text() == "INSERT 0 1"));
+    assert!(executed
+        .iter()
+        .any(|m| m.tag == b'C' && m.text() == "INSERT 0 1"));
 
     drop(client);
     server.shutdown();

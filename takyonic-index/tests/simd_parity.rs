@@ -12,7 +12,8 @@ static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn temp() -> Result<PathBuf, Box<dyn Error>> {
     let id = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("takyonic-simd-parity-{}-{id}", std::process::id()));
+    let path =
+        std::env::temp_dir().join(format!("takyonic-simd-parity-{}-{id}", std::process::id()));
     std::fs::create_dir_all(&path)?;
     Ok(path)
 }
@@ -42,14 +43,18 @@ fn recall_at_ten_matches_exact_ground_truth_on_active_backend() -> Result<(), Bo
     let mut loaded = index;
     loaded.load(&tx)?;
 
-    let query: Vec<f32> = (0..dims).map(|dimension| (dimension as f32 * 0.05).cos()).collect();
+    let query: Vec<f32> = (0..dims)
+        .map(|dimension| (dimension as f32 * 0.05).cos())
+        .collect();
     let mut expected: Vec<(usize, f64)> = data
         .iter()
         .enumerate()
         .map(|(position, vector)| {
             (
                 position,
-                DistanceMetric::Cosine.distance(&query, vector).unwrap_or(f64::MAX),
+                DistanceMetric::Cosine
+                    .distance(&query, vector)
+                    .unwrap_or(f64::MAX),
             )
         })
         .collect();

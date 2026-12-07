@@ -199,7 +199,11 @@ impl Arena {
     /// Borrows the value referenced by `handle`, or `None` on a wrong type or
     /// stale handle.
     pub fn get<T: 'static>(&self, handle: ArenaRef<T>) -> Option<&T> {
-        let pool = self.pools.get(handle.pool)?.as_any().downcast_ref::<ArenaPoolFor<T>>()?;
+        let pool = self
+            .pools
+            .get(handle.pool)?
+            .as_any()
+            .downcast_ref::<ArenaPoolFor<T>>()?;
         pool.chunks.get(handle.chunk)?.get(handle.index)
     }
 
@@ -329,7 +333,9 @@ mod tests {
         let mut arena = Arena::with_chunk_capacity(2);
         let mut first_pointer = None;
         for index in 0..5 {
-            let handle = arena.alloc(Tracked { drops: Rc::clone(&drops) });
+            let handle = arena.alloc(Tracked {
+                drops: Rc::clone(&drops),
+            });
             if index == 0 {
                 first_pointer = arena.get(handle).map(|value| value as *const Tracked);
             }
@@ -342,8 +348,13 @@ mod tests {
         assert!(arena.is_empty());
         assert_eq!(arena.pool_count(), 1);
 
-        let handle = arena.alloc(Tracked { drops: Rc::clone(&drops) });
-        assert_eq!(arena.get(handle).map(|value| value as *const Tracked), first_pointer);
+        let handle = arena.alloc(Tracked {
+            drops: Rc::clone(&drops),
+        });
+        assert_eq!(
+            arena.get(handle).map(|value| value as *const Tracked),
+            first_pointer
+        );
         assert_eq!(drops.get(), 5);
         assert_eq!(arena.len(), 1);
     }

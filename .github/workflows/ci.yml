@@ -1,0 +1,135 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  invariants-and-lints:
+    name: invariants and lints (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify workspace dependency DAG (six local crates only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo tree --workspace --prefix none --no-dedupe | tee cargo-tree.txt
+          allowed='^(takyonic-core|takyonic-storage|takyonic-index|takyonic-query|takyonic-net|takyonic-bench) v'
+          extraneous=$(grep -Ev "^$|$allowed" cargo-tree.txt || true)
+          if [ -n "$extraneous" ]; then
+            echo '::error::External dependency detected in cargo tree'
+            echo "$extraneous"
+            exit 1
+          fi
+          echo 'cargo tree contains only the six local Takyonic crates'
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: cargo check (default)
+        run: cargo check --workspace --all-targets
+
+      - name: cargo check (simd)
+        run: cargo check --workspace --all-targets --features simd
+
+      - name: cargo clippy (default)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo clippy (simd)
+        run: cargo clippy --workspace --all-targets --features simd -- -D warnings
+
+      - name: cargo doc (all public items documented)
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps
+
+  test-suite:
+    name: tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # x86_64 runners exercise AVX2/AVX-512; macOS runners are ARM64 NEON.
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Workspace tests (default)
+        run: cargo test --workspace
+
+      - name: Workspace tests (simd)
+        run: cargo test --workspace --features simd
+
+      - name: PostgreSQL SLT corpus (simd)
+        run: cargo test -p takyonic-net --test slt_harness --features simd
+
+      - name: Hermitage concurrency suite (simd)
+        run: cargo test -p takyonic-net --test hermitage --features simd
+
+  release-smoke:
+    name: release CLI smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binaries (simd)
+        run: cargo build --release --features simd --bins
+
+      - name: Verify --version and --help for both binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          for bin in takyonic takyonic-bench; do
+            exe="./target/release/$bin"
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              exe="$exe.exe"
+            fi
+            echo "checking $exe --version"
+            "$exe" --version
+            echo "checking $exe --help"
+            "$exe" --help
+          done

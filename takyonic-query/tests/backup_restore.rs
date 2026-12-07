@@ -12,7 +12,10 @@ static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn temp(label: &str) -> Result<PathBuf, Box<dyn Error>> {
     let id = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("takyonic-backup-{label}-{}-{id}", std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "takyonic-backup-{label}-{}-{id}",
+        std::process::id()
+    ));
     fs::create_dir_all(&path)?;
     Ok(path)
 }
@@ -57,7 +60,8 @@ fn setup() -> Result<(PathBuf, QueryEngine), Box<dyn Error>> {
 }
 
 #[test]
-fn backup_and_restore_round_trip_all_index_types_and_invalidates_caches() -> Result<(), Box<dyn Error>> {
+fn backup_and_restore_round_trip_all_index_types_and_invalidates_caches(
+) -> Result<(), Box<dyn Error>> {
     let (dir, db) = setup()?;
     let backup = dir.join("snapshot.tksnap");
     let path_literal = backup.to_string_lossy().into_owned();
@@ -114,7 +118,8 @@ fn backup_and_restore_round_trip_all_index_types_and_invalidates_caches() -> Res
 }
 
 #[test]
-fn truncated_and_crc_corrupt_backups_are_rejected_without_mutating_state() -> Result<(), Box<dyn Error>> {
+fn truncated_and_crc_corrupt_backups_are_rejected_without_mutating_state(
+) -> Result<(), Box<dyn Error>> {
     let (dir, db) = setup()?;
     let backup = dir.join("good.tksnap");
     let path = backup.to_string_lossy().into_owned();
@@ -124,7 +129,9 @@ fn truncated_and_crc_corrupt_backups_are_rejected_without_mutating_state() -> Re
     let truncated = dir.join("truncated.tksnap");
     fs::write(&truncated, &original[..original.len() - 8])?;
     let truncated_path = truncated.to_string_lossy().into_owned();
-    assert!(db.execute(&format!("RESTORE FROM '{truncated_path}'")).is_err());
+    assert!(db
+        .execute(&format!("RESTORE FROM '{truncated_path}'"))
+        .is_err());
 
     let corrupt = dir.join("corrupt.tksnap");
     let mut bytes = original.clone();
@@ -132,11 +139,21 @@ fn truncated_and_crc_corrupt_backups_are_rejected_without_mutating_state() -> Re
     bytes[middle] ^= 0xFF;
     fs::write(&corrupt, bytes)?;
     let corrupt_path = corrupt.to_string_lossy().into_owned();
-    assert!(db.execute(&format!("RESTORE FROM '{corrupt_path}'")).is_err());
+    assert!(db
+        .execute(&format!("RESTORE FROM '{corrupt_path}'"))
+        .is_err());
 
-    assert!(db.execute(&format!("RESTORE FROM '{}/missing.tksnap'", dir.to_string_lossy())).is_err());
+    assert!(db
+        .execute(&format!(
+            "RESTORE FROM '{}/missing.tksnap'",
+            dir.to_string_lossy()
+        ))
+        .is_err());
 
-    assert_eq!(rows(db.execute("SELECT id FROM docs ORDER BY id")?).len(), 3);
+    assert_eq!(
+        rows(db.execute("SELECT id FROM docs ORDER BY id")?).len(),
+        3
+    );
     assert_eq!(
         rows(db.execute("SELECT id FROM nodes:n1->follows->nodes")?).len(),
         1,

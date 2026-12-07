@@ -42,7 +42,10 @@ fn inner_and_left_join_over_user_tables() -> Result<(), Box<dyn Error>> {
         "SELECT u.name, s.points FROM users u JOIN scores s ON u.id = s.user_id ORDER BY u.name",
     )?);
     assert_eq!(joined.len(), 3);
-    assert_eq!(&joined[0][..2], &[Value::String("Alice".into()), Value::Int64(10)]);
+    assert_eq!(
+        &joined[0][..2],
+        &[Value::String("Alice".into()), Value::Int64(10)]
+    );
 
     // Remove a right-hand row and add a NULL join key: LEFT JOIN pads NULLs.
     db.execute("DELETE FROM scores WHERE id = 's2'")?;
@@ -51,13 +54,19 @@ fn inner_and_left_join_over_user_tables() -> Result<(), Box<dyn Error>> {
         "SELECT u.name, s.points FROM users u LEFT JOIN scores s ON u.id = s.user_id ORDER BY u.name",
     )?);
     assert_eq!(left.len(), 3);
-    assert!(left.iter().any(|row| row[0] == Value::String("Bob".into())
-        && row[1] == Value::Null), "unmatched left row must be NULL-padded: {left:?}");
-    assert!(left.iter().all(|row| row[1] != Value::Int64(99)), "NULL keys must not match");
+    assert!(
+        left.iter()
+            .any(|row| row[0] == Value::String("Bob".into()) && row[1] == Value::Null),
+        "unmatched left row must be NULL-padded: {left:?}"
+    );
+    assert!(
+        left.iter().all(|row| row[1] != Value::Int64(99)),
+        "NULL keys must not match"
+    );
 
-    let non_equi = rows(db.execute(
-        "SELECT u.name FROM users u JOIN scores s ON u.id < s.user_id ORDER BY u.name",
-    )?);
+    let non_equi = rows(
+        db.execute("SELECT u.name FROM users u JOIN scores s ON u.id < s.user_id ORDER BY u.name")?,
+    );
     assert_eq!(non_equi.len(), 2);
     fs::remove_dir_all(&dir)?;
     Ok(())
@@ -92,7 +101,9 @@ fn orm_style_catalog_join() -> Result<(), Box<dyn Error>> {
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace ORDER BY c.relname",
     )?);
     assert_eq!(joined.len(), 3); // users, scores, ix_name
-    assert!(joined.iter().all(|row| row[1] == Value::String("public".into())));
+    assert!(joined
+        .iter()
+        .all(|row| row[1] == Value::String("public".into())));
     let attributes = rows(db.execute(
         "SELECT c.relname, a.attname FROM pg_catalog.pg_class c \
          JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid WHERE c.relname = 'users' ORDER BY a.attnum",
@@ -107,9 +118,17 @@ fn orm_style_catalog_join() -> Result<(), Box<dyn Error>> {
 fn ctes_single_chained_and_joined() -> Result<(), Box<dyn Error>> {
     let (dir, db) = db()?;
     let single = rows(db.execute("WITH adults AS (SELECT id, name FROM users WHERE age >= 30) SELECT name FROM adults ORDER BY name")?);
-    assert_eq!(single, vec![vec![Value::String("Alice".into())], vec![Value::String("Bob".into())]]);
+    assert_eq!(
+        single,
+        vec![
+            vec![Value::String("Alice".into())],
+            vec![Value::String("Bob".into())]
+        ]
+    );
 
-    let aliased = rows(db.execute("WITH a(who) AS (SELECT name FROM users WHERE age = 25) SELECT who FROM a")?);
+    let aliased = rows(
+        db.execute("WITH a(who) AS (SELECT name FROM users WHERE age = 25) SELECT who FROM a")?,
+    );
     assert_eq!(aliased, vec![vec![Value::String("Cara".into())]]);
 
     let chained = rows(db.execute(
@@ -155,13 +174,19 @@ fn on_conflict_do_nothing_and_update() -> Result<(), Box<dyn Error>> {
     assert_eq!(after, vec![vec![Value::Int64(99)]]);
 
     // A fresh insert still reports the affected row.
-    match db.execute("INSERT INTO users (id, name, age) VALUES ('d', 'Dan', 50) \
-                      ON CONFLICT (id) DO NOTHING")? {
+    match db.execute(
+        "INSERT INTO users (id, name, age) VALUES ('d', 'Dan', 50) \
+                      ON CONFLICT (id) DO NOTHING",
+    )? {
         QueryResult::Affected(count) => assert_eq!(count, 1),
         other => panic!("expected affected count, got {other:?}"),
     }
-    assert!(db.execute("INSERT INTO users (id, name, age) VALUES ('d', 'Dan', 50) \
-                        ON CONFLICT (bad_col) DO NOTHING").is_err());
+    assert!(db
+        .execute(
+            "INSERT INTO users (id, name, age) VALUES ('d', 'Dan', 50) \
+                        ON CONFLICT (bad_col) DO NOTHING"
+        )
+        .is_err());
     fs::remove_dir_all(&dir)?;
     Ok(())
 }

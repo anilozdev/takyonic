@@ -132,11 +132,7 @@ impl MemTable {
                 value,
             },
         ) {
-            let old_bytes = old
-                .value
-                .as_ref()
-                .map_or(0, Vec::len)
-                .saturating_add(32);
+            let old_bytes = old.value.as_ref().map_or(0, Vec::len).saturating_add(32);
             self.bytes_used = self.bytes_used.saturating_sub(old_bytes);
         } else {
             self.radix.insert(key);

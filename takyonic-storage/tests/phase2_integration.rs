@@ -6,9 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 
 use takyonic_core::TableId;
-use takyonic_storage::{
-    encode_mvcc_key, SsTableReader, StorageEngine, StorageError,
-};
+use takyonic_storage::{encode_mvcc_key, SsTableReader, StorageEngine, StorageError};
 
 type BoxResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -16,7 +14,10 @@ static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn temp_dir(label: &str) -> PathBuf {
     let id = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("takyonic-phase2-{label}-{}-{id}", std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "takyonic-phase2-{label}-{}-{id}",
+        std::process::id()
+    ));
     let _ = fs::create_dir_all(&path);
     path
 }
@@ -87,10 +88,18 @@ fn committed_tombstone_masks_older_sstable_version() -> BoxResult<()> {
     let reader = engine.begin_read_only();
     assert_eq!(reader.get(b"u:1")?, None);
     let by_prefix = reader.prefix_scan(b"u:", 10)?;
-    assert_eq!(by_prefix.len(), 1, "deleted key reappeared in prefix scan: {by_prefix:?}");
+    assert_eq!(
+        by_prefix.len(),
+        1,
+        "deleted key reappeared in prefix scan: {by_prefix:?}"
+    );
     assert_eq!(by_prefix[0].key, b"u:2");
     let by_range = reader.range_scan(b"u:", b"u;", 10)?;
-    assert_eq!(by_range.len(), 1, "deleted key reappeared in range scan: {by_range:?}");
+    assert_eq!(
+        by_range.len(),
+        1,
+        "deleted key reappeared in range scan: {by_range:?}"
+    );
     assert_eq!(by_range[0].key, b"u:2");
     reader.rollback()?;
     cleanup(&dir);

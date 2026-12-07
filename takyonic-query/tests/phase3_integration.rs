@@ -43,11 +43,8 @@ fn value(result: QueryResult) -> Vec<Vec<Value>> {
 #[test]
 fn precedence_syntax_spans_and_arena_reuse() -> BoxResult<()> {
     let mut arena = QueryArena::new();
-    let root = PrattParser::new(
-        "SELECT * FROM t WHERE a = 1 OR b > 2 AND c < 3",
-        &mut arena,
-    )?
-    .parse()?;
+    let root =
+        PrattParser::new("SELECT * FROM t WHERE a = 1 OR b > 2 AND c < 3", &mut arena)?.parse()?;
     let ast = Ast::new(&arena, root)?;
     let takyonic_query::StatementKind::Select {
         filter: Some(filter),
@@ -57,10 +54,17 @@ fn precedence_syntax_spans_and_arena_reuse() -> BoxResult<()> {
         return Err("expected WHERE".into());
     };
     match ast.expr(*filter)? {
-        takyonic_query::Expr::Binary { op: takyonic_query::BinaryOp::Or, right, .. } => {
+        takyonic_query::Expr::Binary {
+            op: takyonic_query::BinaryOp::Or,
+            right,
+            ..
+        } => {
             assert!(matches!(
                 ast.expr(*right)?,
-                takyonic_query::Expr::Binary { op: takyonic_query::BinaryOp::And, .. }
+                takyonic_query::Expr::Binary {
+                    op: takyonic_query::BinaryOp::And,
+                    ..
+                }
             ));
         }
         other => return Err(format!("unexpected root expression {other:?}").into()),
@@ -89,18 +93,30 @@ fn schema_modes_are_enforced_and_catalog_persists() -> BoxResult<()> {
         db.execute("CREATE TABLE events FLEXIBLE (id STRING)")?;
 
         assert!(db.execute("INSERT INTO ledger (id) VALUES ('x')").is_err());
-        assert!(db.execute("INSERT INTO ledger (id, amount, extra) VALUES ('x', 1, 2)").is_err());
-        assert!(db.execute("INSERT INTO ledger (id, amount) VALUES ('x', 'wrong')").is_err());
-        assert!(db.execute("INSERT INTO ledger (id, amount) VALUES ('x', 1)").is_ok());
-        assert!(db.execute("INSERT INTO profiles (id, extra) VALUES ('x', true)").is_ok());
-        assert!(db.execute("INSERT INTO events (anything, id) VALUES ('v', 'e')").is_ok());
+        assert!(db
+            .execute("INSERT INTO ledger (id, amount, extra) VALUES ('x', 1, 2)")
+            .is_err());
+        assert!(db
+            .execute("INSERT INTO ledger (id, amount) VALUES ('x', 'wrong')")
+            .is_err());
+        assert!(db
+            .execute("INSERT INTO ledger (id, amount) VALUES ('x', 1)")
+            .is_ok());
+        assert!(db
+            .execute("INSERT INTO profiles (id, extra) VALUES ('x', true)")
+            .is_ok());
+        assert!(db
+            .execute("INSERT INTO events (anything, id) VALUES ('v', 'e')")
+            .is_ok());
         assert_eq!(db.catalog().require("LEDGER")?.mode, SchemaMode::Strict);
     }
 
     let reopened = QueryEngine::open(&dir)?;
     assert_eq!(reopened.catalog().list()?.len(), 3);
-    assert!(value(reopened.execute("SELECT * FROM ledger")?)
-        == vec![vec![Value::String("x".to_owned()), Value::Int64(1)]]);
+    assert!(
+        value(reopened.execute("SELECT * FROM ledger")?)
+            == vec![vec![Value::String("x".to_owned()), Value::Int64(1)]]
+    );
     cleanup(&dir);
     Ok(())
 }
@@ -134,10 +150,18 @@ fn explain_chooses_point_range_and_full_scans() -> BoxResult<()> {
             .unwrap_or(f64::MAX);
         io * 10.0 + cpu
     };
-    assert!(estimate(&range) < estimate(&full), "range={range} full={full}");
-    assert!(estimate(&point) < estimate(&range), "point={point} range={range}");
+    assert!(
+        estimate(&range) < estimate(&full),
+        "range={range} full={full}"
+    );
+    assert!(
+        estimate(&point) < estimate(&range),
+        "point={point} range={range}"
+    );
 
-    let QueryResult::Rows { columns, rows } = db.execute("EXPLAIN SELECT * FROM t WHERE id = 'b'")? else {
+    let QueryResult::Rows { columns, rows } =
+        db.execute("EXPLAIN SELECT * FROM t WHERE id = 'b'")?
+    else {
         return Err("expected explain result rows".into());
     };
     assert_eq!(columns, vec!["QUERY PLAN".to_owned()]);

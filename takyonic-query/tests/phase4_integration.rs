@@ -67,15 +67,27 @@ fn unique_index_conflict_and_secondary_scan_explain() -> BoxResult<()> {
         prefix.starts_with("UniqueIndexGet") || prefix.starts_with("SecondaryIndexScan"),
         "prefix: {prefix}"
     );
-    assert_eq!(ids(db.execute("SELECT id FROM users WHERE id = 'b'")?), vec!["b"]);
-    assert_eq!(ids(db.execute("SELECT id FROM users WHERE age > 25")?), vec!["b", "c"]);
-    assert_eq!(ids(db.execute("SELECT id FROM users WHERE city = 'NY'")?), vec!["a"]);
+    assert_eq!(
+        ids(db.execute("SELECT id FROM users WHERE id = 'b'")?),
+        vec!["b"]
+    );
+    assert_eq!(
+        ids(db.execute("SELECT id FROM users WHERE age > 25")?),
+        vec!["b", "c"]
+    );
+    assert_eq!(
+        ids(db.execute("SELECT id FROM users WHERE city = 'NY'")?),
+        vec!["a"]
+    );
 
     // A different row with a duplicate UNIQUE city must be rejected.
     assert!(db
         .execute("INSERT INTO users (id, age, city) VALUES ('d', 99, 'NY')")
         .is_err());
-    assert_eq!(ids(db.execute("SELECT id FROM users WHERE id = 'd'")?), Vec::<String>::new());
+    assert_eq!(
+        ids(db.execute("SELECT id FROM users WHERE id = 'd'")?),
+        Vec::<String>::new()
+    );
 
     // Index definitions survive a database restart.
     drop(db);
@@ -94,31 +106,41 @@ fn relate_forward_reverse_multihop_and_cleanup() -> BoxResult<()> {
     let dir = temp_dir("graph");
     let db = QueryEngine::open(&dir)?;
     db.execute("CREATE TABLE users FLEXIBLE (id STRING, name STRING)")?;
-    db.execute(
-        "INSERT INTO users (id, name) VALUES ('alice', 'A'), ('bob', 'B'), ('carol', 'C')",
-    )?;
+    db.execute("INSERT INTO users (id, name) VALUES ('alice', 'A'), ('bob', 'B'), ('carol', 'C')")?;
     db.execute("RELATE users:alice -> follows -> users:bob SET since = 2020")?;
     db.execute("RELATE users:bob -> follows -> users:carol")?;
 
     let forward = db.explain("SELECT * FROM users:alice->follows->users")?;
-    assert!(forward.starts_with("GraphEdgeTraversal"), "forward: {forward}");
-    assert_eq!(ids(db.execute("SELECT id FROM users:alice->follows->users")?), vec!["bob"]);
+    assert!(
+        forward.starts_with("GraphEdgeTraversal"),
+        "forward: {forward}"
+    );
+    assert_eq!(
+        ids(db.execute("SELECT id FROM users:alice->follows->users")?),
+        vec!["bob"]
+    );
     assert_eq!(
         ids(db.execute("SELECT id FROM users:alice->follows->users->follows->users")?),
         vec!["carol"]
     );
     let reverse = db.explain("SELECT * FROM users:carol<-follows<-users")?;
-    assert!(reverse.starts_with("GraphEdgeTraversal"), "reverse: {reverse}");
-    assert_eq!(ids(db.execute("SELECT id FROM users:carol<-follows<-users")?), vec!["bob"]);
+    assert!(
+        reverse.starts_with("GraphEdgeTraversal"),
+        "reverse: {reverse}"
+    );
+    assert_eq!(
+        ids(db.execute("SELECT id FROM users:carol<-follows<-users")?),
+        vec!["bob"]
+    );
     assert_eq!(
         ids(db.execute("SELECT id FROM users:carol<-follows<-users<-follows<-users")?),
         vec!["alice"]
     );
 
     db.execute("UNRELATE users:bob -> follows -> users:carol")?;
-    assert!(ids(db
-        .execute("SELECT id FROM users:alice->follows->users->follows->users")?)
-    .is_empty());
+    assert!(
+        ids(db.execute("SELECT id FROM users:alice->follows->users->follows->users")?).is_empty()
+    );
 
     // Deleting a node cascades to its incident edges.
     db.execute("DELETE FROM users WHERE id = 'bob'")?;
@@ -150,9 +172,7 @@ fn bm25_ranking_uses_index_and_respects_mvcc() -> BoxResult<()> {
         vec!["d2"]
     );
     db.execute("DELETE FROM docs WHERE id = 'd2'")?;
-    assert!(ids(db
-        .execute("SELECT id FROM docs WHERE body @@ 'quick fox' LIMIT 5")?)
-    .is_empty());
+    assert!(ids(db.execute("SELECT id FROM docs WHERE body @@ 'quick fox' LIMIT 5")?).is_empty());
     cleanup(&dir);
     Ok(())
 }
@@ -177,7 +197,10 @@ fn hnsw_vector_search_explain_recall_and_persistence() -> BoxResult<()> {
     }
     let reopened = QueryEngine::open(&dir)?;
     let plan = reopened.explain("SELECT id FROM points WHERE vec <-> [1.0, 0.0] < 0.5 LIMIT 2")?;
-    assert!(plan.starts_with("HnswVectorSearch"), "plan after reopen: {plan}");
+    assert!(
+        plan.starts_with("HnswVectorSearch"),
+        "plan after reopen: {plan}"
+    );
     assert_eq!(
         ids(reopened.execute("SELECT id FROM points WHERE vec <-> [1.0, 0.0] < 0.5 LIMIT 2")?),
         vec!["v1", "v3"]
@@ -201,9 +224,9 @@ fn combined_graph_scalar_and_vector_query() -> BoxResult<()> {
     let result = db.execute("SELECT id FROM users:u1->follows->users WHERE active = false")?;
     assert_eq!(ids(result), vec!["u2"]);
     db.execute("UPDATE users:u2 SET active = true")?;
-    assert!(ids(db
-        .execute("SELECT id FROM users:u1->follows->users WHERE active = false")?)
-    .is_empty());
+    assert!(
+        ids(db.execute("SELECT id FROM users:u1->follows->users WHERE active = false")?).is_empty()
+    );
     cleanup(&dir);
     Ok(())
 }

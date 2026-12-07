@@ -50,15 +50,17 @@ fn parse_args() -> Result<Options> {
             }
             "--backup" => {
                 index += 1;
-                options.backup = Some(args.get(index).cloned().ok_or_else(|| NetError::Protocol {
-                    message: "--backup requires a path".to_owned(),
-                })?);
+                options.backup =
+                    Some(args.get(index).cloned().ok_or_else(|| NetError::Protocol {
+                        message: "--backup requires a path".to_owned(),
+                    })?);
             }
             "--restore" => {
                 index += 1;
-                options.restore = Some(args.get(index).cloned().ok_or_else(|| NetError::Protocol {
-                    message: "--restore requires a path".to_owned(),
-                })?);
+                options.restore =
+                    Some(args.get(index).cloned().ok_or_else(|| NetError::Protocol {
+                        message: "--restore requires a path".to_owned(),
+                    })?);
             }
             "--help" | "-h" => {
                 println!(

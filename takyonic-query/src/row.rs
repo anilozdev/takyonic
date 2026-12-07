@@ -101,7 +101,10 @@ mod tests {
         let bytes = encode_row(&fields)?;
         let row = RowView::new(&bytes)?;
         assert_eq!(row.len(), 3);
-        assert_eq!(row.get("name")?.and_then(|value| value.as_str()), Some("alice"));
+        assert_eq!(
+            row.get("name")?.and_then(|value| value.as_str()),
+            Some("alice")
+        );
         assert_eq!(row.get("age")?, Some(FieldValue::Int64(30)));
         assert_eq!(row.get("missing")?, None);
         assert_eq!(row.fields()?, fields);

@@ -191,20 +191,23 @@ pub fn decode_value(bytes: &[u8], cursor: &mut usize) -> Result<Value> {
         TAG_BOOL => Value::Bool(take::<1>(bytes, cursor)?[0] != 0),
         TAG_INT64 => Value::Int64(flip_u64(u64::from_be_bytes(take::<8>(bytes, cursor)?)) as i64),
         TAG_FLOAT64 => Value::Float64(unflip_float(u64::from_be_bytes(take::<8>(bytes, cursor)?))),
-        TAG_STRING => Value::String(
-            String::from_utf8(read_escaped(bytes, cursor)?).map_err(|_| IndexError::Corrupt {
+        TAG_STRING => Value::String(String::from_utf8(read_escaped(bytes, cursor)?).map_err(
+            |_| IndexError::Corrupt {
                 message: "encoded string is not UTF-8".to_owned(),
-            })?,
-        ),
-        TAG_TIMESTAMP => {
-            takyonic_core::Timestamp::from_nanos(flip_u64(u64::from_be_bytes(take::<8>(bytes, cursor)?)) as i64).into()
-        }
+            },
+        )?),
+        TAG_TIMESTAMP => takyonic_core::Timestamp::from_nanos(flip_u64(u64::from_be_bytes(
+            take::<8>(bytes, cursor)?,
+        )) as i64)
+        .into(),
         TAG_RECORD_ID => {
             let table = u32::from_be_bytes(take::<4>(bytes, cursor)?);
             let len = u32::from_be_bytes(take::<4>(bytes, cursor)?) as usize;
             let key = bytes
                 .get(*cursor..*cursor + len)
-                .ok_or_else(|| IndexError::Corrupt { message: "truncated record id".to_owned() })?
+                .ok_or_else(|| IndexError::Corrupt {
+                    message: "truncated record id".to_owned(),
+                })?
                 .to_vec();
             *cursor += len;
             Value::RecordId(RecordId::new(TableId::new(table), key))
@@ -226,14 +229,18 @@ pub fn decode_value(bytes: &[u8], cursor: &mut usize) -> Result<Value> {
 /// Decodes a hex storage-key segment back into bytes.
 pub fn decode_hex(bytes: &[u8]) -> Result<Vec<u8>> {
     if bytes.len() % 2 != 0 {
-        return Err(IndexError::Corrupt { message: "odd hex segment".into() });
+        return Err(IndexError::Corrupt {
+            message: "odd hex segment".into(),
+        });
     }
     let nibble = |byte: u8| -> Result<u8> {
         match byte {
             b'0'..=b'9' => Ok(byte - b'0'),
             b'a'..=b'f' => Ok(byte - b'a' + 10),
             b'A'..=b'F' => Ok(byte - b'A' + 10),
-            _ => Err(IndexError::Corrupt { message: "invalid hex digit".into() }),
+            _ => Err(IndexError::Corrupt {
+                message: "invalid hex digit".into(),
+            }),
         }
     };
     let mut out = Vec::with_capacity(bytes.len() / 2);
@@ -305,10 +312,14 @@ impl IndexMeta {
     /// Decodes index metadata.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         if bytes.len() < 15 || bytes[0..4] != INDEX_MAGIC {
-            return Err(IndexError::Corrupt { message: "bad index magic".into() });
+            return Err(IndexError::Corrupt {
+                message: "bad index magic".into(),
+            });
         }
         if bytes[4] != INDEX_VERSION {
-            return Err(IndexError::Corrupt { message: "bad index version".into() });
+            return Err(IndexError::Corrupt {
+                message: "bad index version".into(),
+            });
         }
         let unique = bytes[5] != 0;
         let table_id = TableId::new(u32::from_le_bytes(take::<4>(bytes, &mut 6)?));
@@ -318,10 +329,14 @@ impl IndexMeta {
         let name = String::from_utf8(
             bytes
                 .get(cursor..cursor + name_len)
-                .ok_or_else(|| IndexError::Corrupt { message: "truncated index name".into() })?
+                .ok_or_else(|| IndexError::Corrupt {
+                    message: "truncated index name".into(),
+                })?
                 .to_vec(),
         )
-        .map_err(|_| IndexError::Corrupt { message: "invalid index name".into() })?;
+        .map_err(|_| IndexError::Corrupt {
+            message: "invalid index name".into(),
+        })?;
         cursor += name_len;
         let count = u32::from_le_bytes(take::<4>(bytes, &mut cursor)?) as usize;
         let mut columns = Vec::with_capacity(count);
@@ -330,17 +345,29 @@ impl IndexMeta {
             let column = String::from_utf8(
                 bytes
                     .get(cursor..cursor + len)
-                    .ok_or_else(|| IndexError::Corrupt { message: "truncated column".into() })?
+                    .ok_or_else(|| IndexError::Corrupt {
+                        message: "truncated column".into(),
+                    })?
                     .to_vec(),
             )
-            .map_err(|_| IndexError::Corrupt { message: "invalid column".into() })?;
+            .map_err(|_| IndexError::Corrupt {
+                message: "invalid column".into(),
+            })?;
             cursor += len;
             columns.push(column);
         }
         if cursor != bytes.len() {
-            return Err(IndexError::Corrupt { message: "trailing index bytes".into() });
+            return Err(IndexError::Corrupt {
+                message: "trailing index bytes".into(),
+            });
         }
-        Ok(Self { table_id, index_id, name, columns, unique })
+        Ok(Self {
+            table_id,
+            index_id,
+            name,
+            columns,
+            unique,
+        })
     }
 }
 
@@ -390,12 +417,7 @@ impl SecondaryIndex {
     }
 
     /// Inserts or replaces one index entry, atomically enforcing UNIQUE.
-    pub fn put(
-        &self,
-        tx: &mut Transaction,
-        tuple: &[Value],
-        record_key: &[u8],
-    ) -> Result<()> {
+    pub fn put(&self, tx: &mut Transaction, tuple: &[Value], record_key: &[u8]) -> Result<()> {
         let encoded = encode_key(tuple)?;
         if self.meta.unique {
             let prefix = self.tuple_prefix(tuple)?;
@@ -413,12 +435,7 @@ impl SecondaryIndex {
     }
 
     /// Removes one index entry.
-    pub fn delete(
-        &self,
-        tx: &mut Transaction,
-        tuple: &[Value],
-        record_key: &[u8],
-    ) -> Result<()> {
+    pub fn delete(&self, tx: &mut Transaction, tuple: &[Value], record_key: &[u8]) -> Result<()> {
         let encoded = encode_key(tuple)?;
         tx.delete(self.entry_key(&encoded, record_key))?;
         Ok(())
@@ -473,8 +490,12 @@ impl SecondaryIndex {
         }
         let mut out = Vec::new();
         for entry in tx.range_scan(&start, &end, limit)? {
-            let Some(key) = entry.key.get(self.prefix.len()..) else { continue };
-            let Some(split) = key.iter().rposition(|byte| *byte == b'/') else { continue };
+            let Some(key) = entry.key.get(self.prefix.len()..) else {
+                continue;
+            };
+            let Some(split) = key.iter().rposition(|byte| *byte == b'/') else {
+                continue;
+            };
             let mut cursor = 0;
             let mut tuple = Vec::with_capacity(self.meta.columns.len());
             for _ in 0..self.meta.columns.len() {
@@ -548,7 +569,10 @@ mod tests {
             f64::INFINITY,
             f64::NAN,
         ];
-        let encoded: Vec<Vec<u8>> = floats.iter().map(|v| encode_key(&[Value::Float64(*v)])).collect::<Result<_>>()?;
+        let encoded: Vec<Vec<u8>> = floats
+            .iter()
+            .map(|v| encode_key(&[Value::Float64(*v)]))
+            .collect::<Result<_>>()?;
         for pair in encoded.windows(2) {
             assert!(pair[0] < pair[1], "float order violated: {pair:?}");
         }
@@ -599,14 +623,29 @@ mod tests {
 
         {
             let mut tx = engine.begin_read_write();
-            index.put(&mut tx, &[Value::Int64(30), Value::String("NY".into())], b"a")?;
-            index.put(&mut tx, &[Value::Int64(40), Value::String("LA".into())], b"b")?;
-            let duplicate = index.put(&mut tx, &[Value::Int64(30), Value::String("NY".into())], b"c");
+            index.put(
+                &mut tx,
+                &[Value::Int64(30), Value::String("NY".into())],
+                b"a",
+            )?;
+            index.put(
+                &mut tx,
+                &[Value::Int64(40), Value::String("LA".into())],
+                b"b",
+            )?;
+            let duplicate = index.put(
+                &mut tx,
+                &[Value::Int64(30), Value::String("NY".into())],
+                b"c",
+            );
             assert!(matches!(duplicate, Err(IndexError::UniqueConflict { .. })));
             tx.commit()?;
         }
         let tx = engine.begin_read_only();
-        assert_eq!(index.get(&tx, &[Value::Int64(30), Value::String("NY".into())])?, vec![b"a".to_vec()]);
+        assert_eq!(
+            index.get(&tx, &[Value::Int64(30), Value::String("NY".into())])?,
+            vec![b"a".to_vec()]
+        );
         let range = index.range_scan(
             &tx,
             Some(&[Value::Int64(30)]),

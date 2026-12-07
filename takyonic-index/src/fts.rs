@@ -71,7 +71,6 @@ impl Analyzer {
             .map(stem)
             .collect()
     }
-
 }
 
 fn stem(token: &str) -> String {
@@ -154,7 +153,8 @@ impl FtsPostingCache {
     /// Atomically invalidates the cached snapshot. `next_commit_ts` is the
     /// smallest MVCC timestamp whose readers may reuse a future snapshot.
     pub fn invalidate(&self, next_commit_ts: u64) {
-        self.epoch_watermark.fetch_max(next_commit_ts, Ordering::SeqCst);
+        self.epoch_watermark
+            .fetch_max(next_commit_ts, Ordering::SeqCst);
         self.epoch.fetch_add(1, Ordering::SeqCst);
         let mut guard = self
             .snapshot
@@ -164,14 +164,12 @@ impl FtsPostingCache {
     }
 
     /// Returns a usable snapshot for `read_ts`, or `None` on a miss/stale epoch.
-    pub fn get(
-        &self,
-        table_id: u32,
-        index_id: u32,
-        read_ts: u64,
-    ) -> Option<Arc<FtsSnapshot>> {
+    pub fn get(&self, table_id: u32, index_id: u32, read_ts: u64) -> Option<Arc<FtsSnapshot>> {
         let epoch = self.epoch.load(Ordering::SeqCst);
-        let guard = self.snapshot.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = self
+            .snapshot
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let snapshot = Arc::clone(guard.as_ref()?);
         drop(guard);
         if snapshot.table_id != table_id
@@ -252,7 +250,9 @@ impl FullTextIndex {
     /// Counters of the attached posting cache (zero when unattached).
     #[must_use]
     pub fn cache_stats(&self) -> FtsCacheStats {
-        self.cache.as_ref().map_or_else(FtsCacheStats::default, |cache| cache.stats())
+        self.cache
+            .as_ref()
+            .map_or_else(FtsCacheStats::default, |cache| cache.stats())
     }
 
     /// Overrides the analyzer.
@@ -312,7 +312,9 @@ impl FullTextIndex {
             Some(bytes) if bytes.len() == 8 => Ok(u64::from_le_bytes([
                 bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
             ])),
-            Some(_) => Err(IndexError::Corrupt { message: "invalid FTS counter".into() }),
+            Some(_) => Err(IndexError::Corrupt {
+                message: "invalid FTS counter".into(),
+            }),
             None => Ok(0),
         }
     }
@@ -343,7 +345,11 @@ impl FullTextIndex {
             let count = Self::read_u64(tx, &self.count_key())?;
             let total = Self::read_u64(tx, &self.total_key())?;
             Self::write_u64(tx, self.count_key(), count.saturating_add(1))?;
-            Self::write_u64(tx, self.total_key(), total.saturating_add(u64::from(doc_len)))?;
+            Self::write_u64(
+                tx,
+                self.total_key(),
+                total.saturating_add(u64::from(doc_len)),
+            )?;
         }
         let mut doc = Vec::new();
         for (term, tf) in &frequencies {
@@ -373,13 +379,20 @@ impl FullTextIndex {
         let mut doc_len = 0_u64;
         while cursor < doc.len() {
             let len = u32::from_le_bytes([
-                doc[cursor], doc[cursor + 1], doc[cursor + 2], doc[cursor + 3],
+                doc[cursor],
+                doc[cursor + 1],
+                doc[cursor + 2],
+                doc[cursor + 3],
             ]) as usize;
             cursor += 4;
             let term = std::str::from_utf8(doc.get(cursor..cursor + len).ok_or_else(|| {
-                IndexError::Corrupt { message: "truncated FTS document".into() }
+                IndexError::Corrupt {
+                    message: "truncated FTS document".into(),
+                }
             })?)
-            .map_err(|_| IndexError::Corrupt { message: "invalid FTS term".into() })?;
+            .map_err(|_| IndexError::Corrupt {
+                message: "invalid FTS term".into(),
+            })?;
             let tf = u32::from_le_bytes([
                 doc[cursor + len],
                 doc[cursor + len + 1],
@@ -411,24 +424,37 @@ impl FullTextIndex {
                     message: "missing FTS posting".into(),
                 })?;
                 if bytes.len() != 8 {
-                    return Err(IndexError::Corrupt { message: "bad FTS posting".into() });
+                    return Err(IndexError::Corrupt {
+                        message: "bad FTS posting".into(),
+                    });
                 }
                 let tf = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
                 let doc_len = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
-                let suffix = entry.key.get(prefix.len()..).ok_or_else(|| {
-                    IndexError::Corrupt { message: "bad FTS posting key".into() }
-                })?;
-                let split = suffix.iter().rposition(|byte| *byte == b'/').ok_or_else(|| {
-                    IndexError::Corrupt { message: "bad FTS posting key".into() }
-                })?;
-                let term = std::str::from_utf8(&suffix[..split])
-                    .map_err(|_| IndexError::Corrupt { message: "invalid FTS term".into() })?;
+                let suffix = entry
+                    .key
+                    .get(prefix.len()..)
+                    .ok_or_else(|| IndexError::Corrupt {
+                        message: "bad FTS posting key".into(),
+                    })?;
+                let split = suffix
+                    .iter()
+                    .rposition(|byte| *byte == b'/')
+                    .ok_or_else(|| IndexError::Corrupt {
+                        message: "bad FTS posting key".into(),
+                    })?;
+                let term =
+                    std::str::from_utf8(&suffix[..split]).map_err(|_| IndexError::Corrupt {
+                        message: "invalid FTS term".into(),
+                    })?;
                 let record_key = hex_decode_suffix(&entry.key)?;
-                postings.entry(term.to_owned()).or_default().push(FtsPosting {
-                    record_key,
-                    tf,
-                    doc_len,
-                });
+                postings
+                    .entry(term.to_owned())
+                    .or_default()
+                    .push(FtsPosting {
+                        record_key,
+                        tf,
+                        doc_len,
+                    });
             }
         }
         Ok(FtsSnapshot {
@@ -443,12 +469,7 @@ impl FullTextIndex {
     }
 
     /// Returns the top-`k` documents ranked by Okapi BM25.
-    pub fn search(
-        &self,
-        tx: &Transaction,
-        query: &str,
-        k: usize,
-    ) -> Result<Vec<FtsHit>> {
+    pub fn search(&self, tx: &Transaction, query: &str, k: usize) -> Result<Vec<FtsHit>> {
         if k == 0 {
             return Ok(Vec::new());
         }
@@ -474,14 +495,19 @@ impl FullTextIndex {
         let avgdl = snapshot.total as f64 / count as f64;
         let mut term_data: Vec<(f64, f64, &Vec<FtsPosting>)> = Vec::new();
         for term in &terms {
-            let Some(postings) = snapshot.postings.get(term) else { continue };
+            let Some(postings) = snapshot.postings.get(term) else {
+                continue;
+            };
             let df = postings.len() as f64;
             let idf = ((count as f64 - df + 0.5) / (df + 0.5) + 1.0).ln();
             // BM25 saturation bounds each contribution by `idf * (k1 + 1)`.
             term_data.push((idf * (self.k1 + 1.0), idf, postings));
         }
         term_data.sort_by(|left, right| {
-            right.0.partial_cmp(&left.0).unwrap_or(std::cmp::Ordering::Equal)
+            right
+                .0
+                .partial_cmp(&left.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
         });
         let mut remaining: f64 = term_data.iter().map(|item| item.0).sum();
         let mut scores: HashMap<Vec<u8>, f64> = HashMap::new();
@@ -489,7 +515,9 @@ impl FullTextIndex {
             remaining -= bound;
             if scores.len() > k {
                 let mut ranked: Vec<f64> = scores.values().copied().collect();
-                ranked.sort_by(|left, right| right.partial_cmp(left).unwrap_or(std::cmp::Ordering::Equal));
+                ranked.sort_by(|left, right| {
+                    right.partial_cmp(left).unwrap_or(std::cmp::Ordering::Equal)
+                });
                 let kth = ranked.get(k - 1).copied().unwrap_or(0.0);
                 let upper = bound + remaining;
                 scores.retain(|_, score| *score + upper >= kth);
@@ -525,13 +553,17 @@ fn hex_decode_suffix(key: &[u8]) -> Result<Vec<u8>> {
         .map(|position| &key[position + 1..])
         .unwrap_or(key);
     if suffix.len() % 2 != 0 {
-        return Err(IndexError::Corrupt { message: "odd hex key".into() });
+        return Err(IndexError::Corrupt {
+            message: "odd hex key".into(),
+        });
     }
     let value = |byte: u8| -> Result<u8> {
         match byte {
             b'0'..=b'9' => Ok(byte - b'0'),
             b'a'..=b'f' => Ok(byte - b'a' + 10),
-            _ => Err(IndexError::Corrupt { message: "invalid hex digit".into() }),
+            _ => Err(IndexError::Corrupt {
+                message: "invalid hex digit".into(),
+            }),
         }
     };
     let mut out = Vec::with_capacity(suffix.len() / 2);
@@ -591,7 +623,10 @@ mod tests {
             tx.rollback()?;
         }
         let tx = engine.begin_read_only();
-        assert_eq!(index.search(&tx, "quick", 5)?[0].record_key, b"doc2".to_vec());
+        assert_eq!(
+            index.search(&tx, "quick", 5)?[0].record_key,
+            b"doc2".to_vec()
+        );
         tx.rollback()?;
         {
             let mut tx = engine.begin_read_write();

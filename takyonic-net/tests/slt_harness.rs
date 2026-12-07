@@ -114,7 +114,10 @@ impl Client {
         }
         let mut body = vec![0_u8; length as usize - 4];
         self.stream.read_exact(&mut body)?;
-        Ok(Message { tag: header[0], body })
+        Ok(Message {
+            tag: header[0],
+            body,
+        })
     }
 
     fn until(&mut self, tag: u8) -> Result<Vec<Message>, Box<dyn Error>> {
@@ -182,7 +185,10 @@ fn parse_rows(lines: &[&str]) -> Vec<Vec<String>> {
 }
 
 fn parse_slt(text: &str) -> Vec<Record> {
-    let lines: Vec<&str> = text.lines().map(|line| line.trim_end_matches('\r')).collect();
+    let lines: Vec<&str> = text
+        .lines()
+        .map(|line| line.trim_end_matches('\r'))
+        .collect();
     let mut out = Vec::new();
     let mut index = 0;
     let mut enabled = true;
@@ -215,7 +221,11 @@ fn parse_slt(text: &str) -> Vec<Record> {
                 index += 1;
             }
             if enabled {
-                out.push(Record { line: index, sql: sql.join("\n"), kind });
+                out.push(Record {
+                    line: index,
+                    sql: sql.join("\n"),
+                    kind,
+                });
             }
             enabled = true;
             continue;
@@ -247,7 +257,11 @@ fn parse_slt(text: &str) -> Vec<Record> {
                 out.push(Record {
                     line: start_line,
                     sql: sql.join("\n"),
-                    kind: Kind::Query { types, sort, expected: parse_rows(&expected_lines) },
+                    kind: Kind::Query {
+                        types,
+                        sort,
+                        expected: parse_rows(&expected_lines),
+                    },
                 });
             }
             enabled = true;
@@ -337,10 +351,7 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn temp_dir(tag: &str) -> Result<PathBuf, Box<dyn Error>> {
     let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "takyonic-slt-{}-{id}-{tag}",
-        std::process::id()
-    ));
+    let path = std::env::temp_dir().join(format!("takyonic-slt-{}-{id}-{tag}", std::process::id()));
     if path.exists() {
         fs::remove_dir_all(&path)?;
     }
@@ -349,7 +360,9 @@ fn temp_dir(tag: &str) -> Result<PathBuf, Box<dyn Error>> {
 }
 
 fn run_file(name: &str, mode: Mode, vectorized: bool) -> Result<(), Box<dyn Error>> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/slt").join(name);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/slt")
+        .join(name);
     let text = fs::read_to_string(&path)?;
     let records = parse_slt(&text);
     let tag = format!("{}-{}", mode.name(), if vectorized { "vec" } else { "row" });
@@ -415,7 +428,9 @@ fn run_file(name: &str, mode: Mode, vectorized: bool) -> Result<(), Box<dyn Erro
                     .filter(|message| message.tag == b'D')
                     .map(|message| data_row(&message.body))
                     .collect();
-                let Kind::Query { expected, .. } = &record.kind else { unreachable!() };
+                let Kind::Query { expected, .. } = &record.kind else {
+                    unreachable!()
+                };
                 let expected = normalize(expected.clone(), *sort);
                 let actual = normalize(actual, *sort);
                 if expected != actual {
@@ -506,7 +521,13 @@ fn slt_parse_handles_comments_conditions_and_sorts() {
     let records = parse_slt(source);
     assert_eq!(records.len(), 2);
     assert!(matches!(records[0].kind, Kind::StatementOk));
-    assert!(matches!(records[1].kind, Kind::Query { sort: SortMode::Rowsort, .. }));
+    assert!(matches!(
+        records[1].kind,
+        Kind::Query {
+            sort: SortMode::Rowsort,
+            ..
+        }
+    ));
 }
 
 #[test]

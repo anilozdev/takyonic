@@ -9,7 +9,9 @@ use takyonic_storage::{GroupCommitConfig, GroupCommitStats, StorageEngine, Stora
 
 use crate::prng::BenchRng;
 use crate::stats::LatencyStats;
-use crate::{cleanup_dir, temp_dir, BenchError, Measurement, Result, RunConfig, Suite, SuiteReport};
+use crate::{
+    cleanup_dir, temp_dir, BenchError, Measurement, Result, RunConfig, Suite, SuiteReport,
+};
 
 /// Commit coalescing strategy under test.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -83,35 +85,34 @@ fn run_case(threads: usize, mode: CommitMode, config: &RunConfig) -> Result<Meas
     let key_len = b"bench/wal/0/0".len();
     let started = Instant::now();
 
-    let outcomes: Vec<std::thread::Result<Result<(LatencyStats, u64)>>> =
-        thread::scope(|scope| {
-            let mut handles = Vec::with_capacity(threads);
-            for worker in 0..threads {
-                let engine = engine.clone();
-                let value = value.clone();
-                let seed = 0x5741_4C5F ^ (worker as u64);
-                handles.push(scope.spawn(move || {
-                    let mut latencies = LatencyStats::new();
-                    let mut conflicts = 0_u64;
-                    let mut rng = BenchRng::new(seed);
-                    // Advance the worker stream once so each thread's payload
-                    // padding is distinct but reproducible.
-                    let padding = (rng.next_u64() & 0xFF) as u8;
-                    for index in 0..per_thread {
-                        let key = format!("bench/wal/{worker}/{index}");
-                        let mut bytes = value.clone();
-                        if let Some(last) = bytes.last_mut() {
-                            *last ^= padding;
-                        }
-                        let (duration, retries) = commit_one(&engine, key.into_bytes(), &bytes)?;
-                        conflicts += retries;
-                        latencies.record_duration(duration);
+    let outcomes: Vec<std::thread::Result<Result<(LatencyStats, u64)>>> = thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(threads);
+        for worker in 0..threads {
+            let engine = engine.clone();
+            let value = value.clone();
+            let seed = 0x5741_4C5F ^ (worker as u64);
+            handles.push(scope.spawn(move || {
+                let mut latencies = LatencyStats::new();
+                let mut conflicts = 0_u64;
+                let mut rng = BenchRng::new(seed);
+                // Advance the worker stream once so each thread's payload
+                // padding is distinct but reproducible.
+                let padding = (rng.next_u64() & 0xFF) as u8;
+                for index in 0..per_thread {
+                    let key = format!("bench/wal/{worker}/{index}");
+                    let mut bytes = value.clone();
+                    if let Some(last) = bytes.last_mut() {
+                        *last ^= padding;
                     }
-                    Ok((latencies, conflicts))
-                }));
-            }
-            handles.into_iter().map(|handle| handle.join()).collect()
-        });
+                    let (duration, retries) = commit_one(&engine, key.into_bytes(), &bytes)?;
+                    conflicts += retries;
+                    latencies.record_duration(duration);
+                }
+                Ok((latencies, conflicts))
+            }));
+        }
+        handles.into_iter().map(|handle| handle.join()).collect()
+    });
 
     let elapsed = started.elapsed();
     let mut latencies = LatencyStats::new();
@@ -130,11 +131,20 @@ fn run_case(threads: usize, mode: CommitMode, config: &RunConfig) -> Result<Meas
     let megabytes = (transactions * (key_len + value.len()) as u64) as f64 / (1024.0 * 1024.0);
     let measurement = Measurement::new(format!("{threads} threads / {mode}"), latencies)
         .number("committed_tx", groups.transactions)
-        .number("MB/s", format!("{:.2}", megabytes / elapsed.as_secs_f64().max(1e-9)))
+        .number(
+            "MB/s",
+            format!("{:.2}", megabytes / elapsed.as_secs_f64().max(1e-9)),
+        )
         .number("wal_syncs", groups.wal_syncs)
         .number("batches", groups.batches)
-        .number("tx_per_sync", format!("{:.2}", transactions as f64 / syncs as f64))
-        .number("avg_batch", format!("{:.2}", transactions as f64 / batches as f64))
+        .number(
+            "tx_per_sync",
+            format!("{:.2}", transactions as f64 / syncs as f64),
+        )
+        .number(
+            "avg_batch",
+            format!("{:.2}", transactions as f64 / batches as f64),
+        )
         .number("conflicts", conflicts);
     drop(engine);
     cleanup_dir(&dir);
@@ -143,7 +153,11 @@ fn run_case(threads: usize, mode: CommitMode, config: &RunConfig) -> Result<Meas
 
 /// Executes both commit strategies at increasing concurrency.
 pub fn run(config: &RunConfig) -> Result<SuiteReport> {
-    let threads: &[usize] = if config.quick { &[1, 4] } else { &[1, 4, 8, 16] };
+    let threads: &[usize] = if config.quick {
+        &[1, 4]
+    } else {
+        &[1, 4, 8, 16]
+    };
     let mut measurements = Vec::with_capacity(threads.len() * 2);
     for &count in threads {
         for mode in [CommitMode::Immediate, CommitMode::Coalesced] {

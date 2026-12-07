@@ -10,10 +10,8 @@ static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn temp() -> Result<PathBuf, Box<dyn Error>> {
     let id = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "takyonic-meta-cache-{}-{id}",
-        std::process::id()
-    ));
+    let path =
+        std::env::temp_dir().join(format!("takyonic-meta-cache-{}-{id}", std::process::id()));
     std::fs::create_dir_all(&path)?;
     Ok(path)
 }
@@ -36,7 +34,10 @@ fn read_only_plans_resolve_catalog_and_stats_from_memory() -> Result<(), Box<dyn
     let cases = [
         ("PointGet", "SELECT id FROM docs WHERE id = 'd1'"),
         ("IndexOnlyScan", "SELECT id FROM docs WHERE category = 'a'"),
-        ("FtsBm25Scan", "SELECT id FROM docs WHERE body @@ 'beta' LIMIT 2"),
+        (
+            "FtsBm25Scan",
+            "SELECT id FROM docs WHERE body @@ 'beta' LIMIT 2",
+        ),
         (
             "GraphEdgeTraversal",
             "SELECT id FROM users:u1->follows->users",

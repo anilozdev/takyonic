@@ -78,7 +78,9 @@ pub fn table_record_prefix(id: TableId) -> Vec<u8> {
 
 /// Builds the full storage key of a direct `table:id` record.
 pub fn record_key(id: TableId, key: &str) -> Result<Vec<u8>> {
-    RecordId::new(id, key.as_bytes()).encode_key().map_err(QueryError::from)
+    RecordId::new(id, key.as_bytes())
+        .encode_key()
+        .map_err(QueryError::from)
 }
 
 /// Declared field definition in a table schema.
@@ -153,12 +155,14 @@ impl TableMeta {
         };
         out.push(mode_byte);
         out.extend_from_slice(&self.id.as_u32().to_le_bytes());
-        let count = u32::try_from(self.fields.len())
-            .map_err(|_| QueryError::Internal { message: "too many fields".into() })?;
+        let count = u32::try_from(self.fields.len()).map_err(|_| QueryError::Internal {
+            message: "too many fields".into(),
+        })?;
         out.extend_from_slice(&count.to_le_bytes());
         for field in &self.fields {
-            let name_len = u32::try_from(field.name.len())
-                .map_err(|_| QueryError::Internal { message: "field name too long".into() })?;
+            let name_len = u32::try_from(field.name.len()).map_err(|_| QueryError::Internal {
+                message: "field name too long".into(),
+            })?;
             out.extend_from_slice(&name_len.to_le_bytes());
             out.extend_from_slice(field.name.as_bytes());
             out.push(field.field_type.tag());
@@ -197,9 +201,10 @@ impl TableMeta {
             let len = read_u32(bytes, cursor)? as usize;
             cursor += 4;
             let name_bytes = take(bytes, &mut cursor, len)?;
-            let name = String::from_utf8(name_bytes.to_vec()).map_err(|_| QueryError::Semantic {
-                message: "catalog field name is not UTF-8".to_owned(),
-            })?;
+            let name =
+                String::from_utf8(name_bytes.to_vec()).map_err(|_| QueryError::Semantic {
+                    message: "catalog field name is not UTF-8".to_owned(),
+                })?;
             let tag = *bytes.get(cursor).ok_or_else(|| QueryError::Semantic {
                 message: "truncated catalog field type".to_owned(),
             })?;
@@ -332,14 +337,20 @@ impl IndexDefinition {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         use crate::ast::IndexKind;
         if bytes.len() < 18 || bytes[0..4] != INDEX_DEFINITION_MAGIC || bytes[4] != 1 {
-            return Err(QueryError::Semantic { message: "invalid index definition".into() });
+            return Err(QueryError::Semantic {
+                message: "invalid index definition".into(),
+            });
         }
         let unique = bytes[5] != 0;
         let kind = match bytes[6] {
             0 => IndexKind::Secondary,
             1 => IndexKind::FullText,
             2 => IndexKind::Vector,
-            _ => return Err(QueryError::Semantic { message: "unknown index kind".into() }),
+            _ => {
+                return Err(QueryError::Semantic {
+                    message: "unknown index kind".into(),
+                })
+            }
         };
         let table_id = TableId::new(read_u32(bytes, 7)?);
         let dims_raw = read_u32(bytes, 11)?;
@@ -348,10 +359,13 @@ impl IndexDefinition {
             let len = take_u32(bytes, cursor)? as usize;
             let value = bytes
                 .get(*cursor..*cursor + len)
-                .ok_or_else(|| QueryError::Semantic { message: "truncated index definition".into() })?;
+                .ok_or_else(|| QueryError::Semantic {
+                    message: "truncated index definition".into(),
+                })?;
             *cursor += len;
-            String::from_utf8(value.to_vec())
-                .map_err(|_| QueryError::Semantic { message: "invalid index string".into() })
+            String::from_utf8(value.to_vec()).map_err(|_| QueryError::Semantic {
+                message: "invalid index string".into(),
+            })
         };
         let name = read_string(bytes, &mut cursor)?;
         let table = read_string(bytes, &mut cursor)?;
@@ -362,7 +376,9 @@ impl IndexDefinition {
             columns.push(read_string(bytes, &mut cursor)?);
         }
         if cursor != bytes.len() {
-            return Err(QueryError::Semantic { message: "trailing index bytes".into() });
+            return Err(QueryError::Semantic {
+                message: "trailing index bytes".into(),
+            });
         }
         Ok(Self {
             name,
@@ -371,7 +387,11 @@ impl IndexDefinition {
             kind,
             columns,
             unique,
-            metric: if metric.is_empty() { None } else { Some(metric) },
+            metric: if metric.is_empty() {
+                None
+            } else {
+                Some(metric)
+            },
             dims: if dims_raw == 0 { None } else { Some(dims_raw) },
         })
     }
@@ -397,12 +417,16 @@ fn take_u32(bytes: &[u8], cursor: &mut usize) -> Result<u32> {
 }
 
 fn take<'a>(bytes: &'a [u8], cursor: &mut usize, len: usize) -> Result<&'a [u8]> {
-    let end = cursor.checked_add(len).ok_or_else(|| QueryError::Semantic {
-        message: "catalog length overflow".to_owned(),
-    })?;
-    let slice = bytes.get(*cursor..end).ok_or_else(|| QueryError::Semantic {
-        message: "truncated catalog record".to_owned(),
-    })?;
+    let end = cursor
+        .checked_add(len)
+        .ok_or_else(|| QueryError::Semantic {
+            message: "catalog length overflow".to_owned(),
+        })?;
+    let slice = bytes
+        .get(*cursor..end)
+        .ok_or_else(|| QueryError::Semantic {
+            message: "truncated catalog record".to_owned(),
+        })?;
     *cursor = end;
     Ok(slice)
 }
@@ -460,7 +484,12 @@ impl Catalog {
     }
 
     /// Creates a table definition atomically.
-    pub fn create(&self, name: &str, mode: SchemaMode, fields: Vec<FieldSchema>) -> Result<TableMeta> {
+    pub fn create(
+        &self,
+        name: &str,
+        mode: SchemaMode,
+        fields: Vec<FieldSchema>,
+    ) -> Result<TableMeta> {
         let normalized = normalize_name(name);
         let key = catalog_key(&normalized);
         if self.get(&normalized)?.is_some() {
@@ -476,7 +505,9 @@ impl Catalog {
             });
         }
         let next_id = match tx.get(CATALOG_NEXT_ID_KEY)? {
-            Some(bytes) if bytes.len() == 4 => u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+            Some(bytes) if bytes.len() == 4 => {
+                u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+            }
             _ => 1,
         };
         let meta = TableMeta {
@@ -485,7 +516,10 @@ impl Catalog {
             mode,
             fields,
         };
-        tx.put(CATALOG_NEXT_ID_KEY.to_vec(), (next_id.saturating_add(1)).to_le_bytes())?;
+        tx.put(
+            CATALOG_NEXT_ID_KEY.to_vec(),
+            (next_id.saturating_add(1)).to_le_bytes(),
+        )?;
         tx.put(key, meta.to_bytes()?)?;
         tx.commit()?;
         self.cache.invalidate();
@@ -514,7 +548,11 @@ impl Catalog {
         let mut out = Vec::new();
         for entry in entries {
             let column = String::from_utf8_lossy(
-                entry.key.as_slice().strip_prefix(prefix.as_slice()).unwrap_or(&entry.key),
+                entry
+                    .key
+                    .as_slice()
+                    .strip_prefix(prefix.as_slice())
+                    .unwrap_or(&entry.key),
             )
             .into_owned();
             if let Some(bytes) = entry.value {
@@ -532,9 +570,17 @@ impl Catalog {
         let current = self.require(name)?;
         let mut tx = self.engine.begin_read_write();
         match action {
-            SchemaAction::AddColumn { field, default, if_not_exists } => {
+            SchemaAction::AddColumn {
+                field,
+                default,
+                if_not_exists,
+            } => {
                 let normalized = normalize_name(&field.name);
-                if current.fields.iter().any(|existing| normalize_name(&existing.name) == normalized) {
+                if current
+                    .fields
+                    .iter()
+                    .any(|existing| normalize_name(&existing.name) == normalized)
+                {
                     if *if_not_exists {
                         tx.rollback()?;
                         self.cache.invalidate();
@@ -562,9 +608,16 @@ impl Catalog {
                     tx.put(key, encode_row(&[("default".to_owned(), value.clone())])?)?;
                 }
             }
-            SchemaAction::DropColumn { name: column, if_exists } => {
+            SchemaAction::DropColumn {
+                name: column,
+                if_exists,
+            } => {
                 let normalized = normalize_name(column);
-                if !current.fields.iter().any(|field| normalize_name(&field.name) == normalized) {
+                if !current
+                    .fields
+                    .iter()
+                    .any(|field| normalize_name(&field.name) == normalized)
+                {
                     if *if_exists {
                         tx.rollback()?;
                         self.cache.invalidate();
@@ -579,11 +632,13 @@ impl Catalog {
                         message: "cannot drop the primary key column 'id'".to_owned(),
                     });
                 }
-                if self
-                    .load_indexes()?
-                    .iter()
-                    .any(|index| index.table == current.name && index.columns.iter().any(|c| normalize_name(c) == normalized))
-                {
+                if self.load_indexes()?.iter().any(|index| {
+                    index.table == current.name
+                        && index
+                            .columns
+                            .iter()
+                            .any(|c| normalize_name(c) == normalized)
+                }) {
                     return Err(QueryError::Semantic {
                         message: format!(
                             "cannot drop column '{normalized}' because an index references it"
@@ -591,7 +646,8 @@ impl Catalog {
                     });
                 }
                 let mut meta = current.clone();
-                meta.fields.retain(|field| normalize_name(&field.name) != normalized);
+                meta.fields
+                    .retain(|field| normalize_name(&field.name) != normalized);
                 tx.put(catalog_key(name), meta.to_bytes()?)?;
                 let mut default_key = CATALOG_DEFAULT_PREFIX.to_vec();
                 default_key.extend_from_slice(&meta.id.to_be_bytes());
@@ -608,12 +664,20 @@ impl Catalog {
             SchemaAction::RenameColumn { old, new } => {
                 let old_name = normalize_name(old);
                 let new_name = normalize_name(new);
-                if !current.fields.iter().any(|field| normalize_name(&field.name) == old_name) {
+                if !current
+                    .fields
+                    .iter()
+                    .any(|field| normalize_name(&field.name) == old_name)
+                {
                     return Err(QueryError::Semantic {
                         message: format!("column '{old_name}' does not exist"),
                     });
                 }
-                if current.fields.iter().any(|field| normalize_name(&field.name) == new_name) {
+                if current
+                    .fields
+                    .iter()
+                    .any(|field| normalize_name(&field.name) == new_name)
+                {
                     return Err(QueryError::Semantic {
                         message: format!("column '{new_name}' already exists"),
                     });
@@ -700,7 +764,13 @@ impl Catalog {
         let mut tables = Vec::with_capacity(entries.len());
         for entry in entries {
             let mut meta = TableMeta::from_bytes(&entry.value.unwrap_or_default())?;
-            meta.name = String::from_utf8_lossy(entry.key.strip_prefix(CATALOG_TABLE_PREFIX).unwrap_or(&entry.key)).into_owned();
+            meta.name = String::from_utf8_lossy(
+                entry
+                    .key
+                    .strip_prefix(CATALOG_TABLE_PREFIX)
+                    .unwrap_or(&entry.key),
+            )
+            .into_owned();
             tables.push(meta);
         }
         tables.sort_by(|left, right| left.name.cmp(&right.name));
@@ -778,7 +848,11 @@ impl Catalog {
     }
 
     /// Validates named values and encodes them into a row record.
-    pub fn encode_row(&self, table: &str, values: &[(String, Value)]) -> Result<(Vec<u8>, TableId)> {
+    pub fn encode_row(
+        &self,
+        table: &str,
+        values: &[(String, Value)],
+    ) -> Result<(Vec<u8>, TableId)> {
         let meta = self.require(table)?;
         meta.validate(values)?;
         Ok((encode_row(values)?, meta.id))
@@ -788,8 +862,8 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use takyonic_core::RecordIdRef;
     use crate::row::RowView;
+    use takyonic_core::RecordIdRef;
 
     fn temp(label: &str) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!(
@@ -841,33 +915,71 @@ mod tests {
                 field_type: FieldType::Int64,
                 nullable: true,
             };
-            catalog.create("ledger", SchemaMode::Strict, vec![strict_id.clone(), age.clone()])?;
+            catalog.create(
+                "ledger",
+                SchemaMode::Strict,
+                vec![strict_id.clone(), age.clone()],
+            )?;
             catalog.create("profiles", SchemaMode::Hybrid, vec![strict_id.clone()])?;
             catalog.create("events", SchemaMode::Flexible, Vec::new())?;
 
             let meta = catalog.require("LEDGER")?;
             assert_eq!(meta.mode, SchemaMode::Strict);
-            assert!(meta.validate(&[("id".into(), Value::from("a")), ("age".into(), Value::Int64(1))]).is_ok());
+            assert!(meta
+                .validate(&[
+                    ("id".into(), Value::from("a")),
+                    ("age".into(), Value::Int64(1))
+                ])
+                .is_ok());
             assert!(meta.validate(&[("id".into(), Value::from("a"))]).is_err());
-            assert!(meta.validate(&[("id".into(), Value::from("a")), ("age".into(), Value::from("x"))]).is_err());
-            assert!(meta.validate(&[("id".into(), Value::from("a")), ("age".into(), Value::Int64(1)), ("extra".into(), Value::Null)]).is_err());
+            assert!(meta
+                .validate(&[
+                    ("id".into(), Value::from("a")),
+                    ("age".into(), Value::from("x"))
+                ])
+                .is_err());
+            assert!(meta
+                .validate(&[
+                    ("id".into(), Value::from("a")),
+                    ("age".into(), Value::Int64(1)),
+                    ("extra".into(), Value::Null)
+                ])
+                .is_err());
 
             let hybrid = catalog.require("profiles")?;
-            assert!(hybrid.validate(&[("id".into(), Value::from("a")), ("extra".into(), Value::Bool(true))]).is_ok());
-            assert!(hybrid.validate(&[("extra".into(), Value::Bool(true))]).is_err());
+            assert!(hybrid
+                .validate(&[
+                    ("id".into(), Value::from("a")),
+                    ("extra".into(), Value::Bool(true))
+                ])
+                .is_ok());
+            assert!(hybrid
+                .validate(&[("extra".into(), Value::Bool(true))])
+                .is_err());
             let flexible = catalog.require("events")?;
-            assert!(flexible.validate(&[("anything".into(), Value::from("v"))]).is_ok());
+            assert!(flexible
+                .validate(&[("anything".into(), Value::from("v"))])
+                .is_ok());
 
             let (bytes, table_id) = catalog.encode_row(
                 "profiles",
-                &[("id".into(), Value::from("alice")), ("age".into(), Value::Int64(30))],
+                &[
+                    ("id".into(), Value::from("alice")),
+                    ("age".into(), Value::Int64(30)),
+                ],
             )?;
             let row = RowView::new(&bytes)?;
-            assert_eq!(row.get("id")?.and_then(|value| value.as_str()), Some("alice"));
+            assert_eq!(
+                row.get("id")?.and_then(|value| value.as_str()),
+                Some("alice")
+            );
             assert_eq!(row.get("age")?, Some(takyonic_core::FieldValue::Int64(30)));
             let key = record_key(table_id, "alice")?;
             assert!(key.starts_with(&table_id.to_be_bytes()));
-            assert_eq!(takyonic_core::RecordId::new(table_id, b"alice").as_ref(), RecordIdRef::new(table_id, b"alice"));
+            assert_eq!(
+                takyonic_core::RecordId::new(table_id, b"alice").as_ref(),
+                RecordIdRef::new(table_id, b"alice")
+            );
             assert_eq!(catalog.list()?.len(), 3);
         }
         let engine = StorageEngine::open(&dir)?;

@@ -385,13 +385,12 @@ impl RaftNode {
                 continue;
             }
             let prev_index = next.saturating_sub(1);
-            let prev_term = if prev_index == self.snapshot_last_index
-                && self.log_at(prev_index).is_none()
-            {
-                self.snapshot_last_term
-            } else {
-                self.log_at(prev_index).map_or(0, |entry| entry.term)
-            };
+            let prev_term =
+                if prev_index == self.snapshot_last_index && self.log_at(prev_index).is_none() {
+                    self.snapshot_last_term
+                } else {
+                    self.log_at(prev_index).map_or(0, |entry| entry.term)
+                };
             let entries = self
                 .log
                 .iter()
@@ -443,7 +442,9 @@ impl RaftNode {
         transport: &T,
     ) -> Result<u64> {
         if self.role != Role::Leader {
-            return Err(NetError::Raft { message: "not the leader".into() });
+            return Err(NetError::Raft {
+                message: "not the leader".into(),
+            });
         }
         let index = self.last_index() + 1;
         self.log.push(LogEntry {
@@ -486,7 +487,11 @@ impl RaftNode {
                     },
                 );
             }
-            RaftMessage::VoteResponse { term, voter, granted } => {
+            RaftMessage::VoteResponse {
+                term,
+                voter,
+                granted,
+            } => {
                 if term != self.current_term || self.role != Role::Candidate {
                     return;
                 }
@@ -519,10 +524,17 @@ impl RaftNode {
                     self.leader = Some(leader);
                     self.election_elapsed = 0;
                     for entry in &entries {
-                        if self.log_at(entry.index).is_some_and(|existing| existing.term == entry.term) {
+                        if self
+                            .log_at(entry.index)
+                            .is_some_and(|existing| existing.term == entry.term)
+                        {
                             continue;
                         }
-                        if let Some(position) = self.log.iter().position(|existing| existing.index == entry.index) {
+                        if let Some(position) = self
+                            .log
+                            .iter()
+                            .position(|existing| existing.index == entry.index)
+                        {
                             self.log[position] = entry.clone();
                         } else {
                             self.log.push(entry.clone());
@@ -531,7 +543,10 @@ impl RaftNode {
                     self.log.sort_by_key(|entry| entry.index);
                     let target = entries.last().map_or(prev_index, |entry| entry.index);
                     if leader_commit > self.commit_index {
-                        self.commit_index = self.commit_index.min(self.last_index()).max(leader_commit.min(self.last_index()));
+                        self.commit_index = self
+                            .commit_index
+                            .min(self.last_index())
+                            .max(leader_commit.min(self.last_index()));
                     }
                     let _ = target;
                 }
@@ -561,7 +576,8 @@ impl RaftNode {
                     self.advance_commit();
                 } else {
                     let next = self.next_index.get(&follower).copied().unwrap_or(1);
-                    self.next_index.insert(follower, next.saturating_sub(1).max(1));
+                    self.next_index
+                        .insert(follower, next.saturating_sub(1).max(1));
                     // Retries happen on the next periodic heartbeat; broadcasting
                     // here would amplify a single rejection into a message storm.
                 }
@@ -712,7 +728,8 @@ impl RaftNode {
             self.snapshot_data = bytes;
             self.snapshot_crc = crc32(&self.snapshot_data);
             self.snapshot_last_index = self.last_applied;
-            self.log.retain(|entry| entry.index > self.snapshot_last_index);
+            self.log
+                .retain(|entry| entry.index > self.snapshot_last_index);
         }
         Ok(applied)
     }
@@ -723,12 +740,12 @@ fn put_u64(out: &mut Vec<u8>, value: u64) {
 }
 
 fn get_u64(bytes: &[u8], cursor: &mut usize) -> Result<u64> {
-    let end = cursor
-        .checked_add(8)
-        .ok_or_else(|| NetError::Raft { message: "raft length overflow".into() })?;
-    let slice = bytes
-        .get(*cursor..end)
-        .ok_or_else(|| NetError::Raft { message: "truncated raft message".into() })?;
+    let end = cursor.checked_add(8).ok_or_else(|| NetError::Raft {
+        message: "raft length overflow".into(),
+    })?;
+    let slice = bytes.get(*cursor..end).ok_or_else(|| NetError::Raft {
+        message: "truncated raft message".into(),
+    })?;
     let mut out = [0_u8; 8];
     out.copy_from_slice(slice);
     *cursor = end;
@@ -747,12 +764,14 @@ fn put_bytes(out: &mut Vec<u8>, value: &[u8]) {
 
 fn get_bytes(bytes: &[u8], cursor: &mut usize) -> Result<Vec<u8>> {
     let len = get_u64(bytes, cursor)? as usize;
-    let end = cursor
-        .checked_add(len)
-        .ok_or_else(|| NetError::Raft { message: "raft length overflow".into() })?;
+    let end = cursor.checked_add(len).ok_or_else(|| NetError::Raft {
+        message: "raft length overflow".into(),
+    })?;
     let value = bytes
         .get(*cursor..end)
-        .ok_or_else(|| NetError::Raft { message: "truncated raft bytes".into() })?
+        .ok_or_else(|| NetError::Raft {
+            message: "truncated raft bytes".into(),
+        })?
         .to_vec();
     *cursor = end;
     Ok(value)
@@ -760,35 +779,52 @@ fn get_bytes(bytes: &[u8], cursor: &mut usize) -> Result<Vec<u8>> {
 
 fn get_string(bytes: &[u8], cursor: &mut usize) -> Result<String> {
     let len = get_u64(bytes, cursor)? as usize;
-    let end = cursor
-        .checked_add(len)
-        .ok_or_else(|| NetError::Raft { message: "raft length overflow".into() })?;
-    let value = bytes
-        .get(*cursor..end)
-        .ok_or_else(|| NetError::Raft { message: "truncated raft string".into() })?;
+    let end = cursor.checked_add(len).ok_or_else(|| NetError::Raft {
+        message: "raft length overflow".into(),
+    })?;
+    let value = bytes.get(*cursor..end).ok_or_else(|| NetError::Raft {
+        message: "truncated raft string".into(),
+    })?;
     *cursor = end;
-    String::from_utf8(value.to_vec())
-        .map_err(|_| NetError::Raft { message: "invalid raft string".into() })
+    String::from_utf8(value.to_vec()).map_err(|_| NetError::Raft {
+        message: "invalid raft string".into(),
+    })
 }
 
 /// Serialises a Raft RPC for TCP delivery.
 pub fn serialize_message(message: &RaftMessage) -> Vec<u8> {
     let mut out = Vec::new();
     match message {
-        RaftMessage::RequestVote { term, candidate, last_log_index, last_log_term } => {
+        RaftMessage::RequestVote {
+            term,
+            candidate,
+            last_log_index,
+            last_log_term,
+        } => {
             out.push(1);
             put_u64(&mut out, *term);
             put_u64(&mut out, *candidate);
             put_u64(&mut out, *last_log_index);
             put_u64(&mut out, *last_log_term);
         }
-        RaftMessage::VoteResponse { term, voter, granted } => {
+        RaftMessage::VoteResponse {
+            term,
+            voter,
+            granted,
+        } => {
             out.push(2);
             put_u64(&mut out, *term);
             put_u64(&mut out, *voter);
             out.push(u8::from(*granted));
         }
-        RaftMessage::AppendEntries { term, leader, prev_index, prev_term, entries, leader_commit } => {
+        RaftMessage::AppendEntries {
+            term,
+            leader,
+            prev_index,
+            prev_term,
+            entries,
+            leader_commit,
+        } => {
             out.push(3);
             put_u64(&mut out, *term);
             put_u64(&mut out, *leader);
@@ -802,7 +838,12 @@ pub fn serialize_message(message: &RaftMessage) -> Vec<u8> {
                 put_string(&mut out, &entry.command);
             }
         }
-        RaftMessage::AppendResponse { term, follower, success, match_index } => {
+        RaftMessage::AppendResponse {
+            term,
+            follower,
+            success,
+            match_index,
+        } => {
             out.push(4);
             put_u64(&mut out, *term);
             put_u64(&mut out, *follower);
@@ -851,7 +892,9 @@ pub fn serialize_message(message: &RaftMessage) -> Vec<u8> {
 
 /// Deserialises a Raft RPC produced by [`serialize_message`].
 pub fn deserialize_message(bytes: &[u8]) -> Result<RaftMessage> {
-    let tag = *bytes.first().ok_or_else(|| NetError::Raft { message: "empty raft message".into() })?;
+    let tag = *bytes.first().ok_or_else(|| NetError::Raft {
+        message: "empty raft message".into(),
+    })?;
     let mut cursor = 1;
     Ok(match tag {
         1 => RaftMessage::RequestVote {
@@ -863,7 +906,9 @@ pub fn deserialize_message(bytes: &[u8]) -> Result<RaftMessage> {
         2 => RaftMessage::VoteResponse {
             term: get_u64(bytes, &mut cursor)?,
             voter: get_u64(bytes, &mut cursor)?,
-            granted: *bytes.get(cursor).ok_or_else(|| NetError::Raft { message: "missing vote flag".into() })? != 0,
+            granted: *bytes.get(cursor).ok_or_else(|| NetError::Raft {
+                message: "missing vote flag".into(),
+            })? != 0,
         },
         3 => {
             let term = get_u64(bytes, &mut cursor)?;
@@ -880,15 +925,29 @@ pub fn deserialize_message(bytes: &[u8]) -> Result<RaftMessage> {
                     command: get_string(bytes, &mut cursor)?,
                 });
             }
-            RaftMessage::AppendEntries { term, leader, prev_index, prev_term, entries, leader_commit }
+            RaftMessage::AppendEntries {
+                term,
+                leader,
+                prev_index,
+                prev_term,
+                entries,
+                leader_commit,
+            }
         }
         4 => {
             let term = get_u64(bytes, &mut cursor)?;
             let follower = get_u64(bytes, &mut cursor)?;
-            let success = *bytes.get(cursor).ok_or_else(|| NetError::Raft { message: "missing append flag".into() })? != 0;
+            let success = *bytes.get(cursor).ok_or_else(|| NetError::Raft {
+                message: "missing append flag".into(),
+            })? != 0;
             cursor += 1;
             let match_index = get_u64(bytes, &mut cursor)?;
-            RaftMessage::AppendResponse { term, follower, success, match_index }
+            RaftMessage::AppendResponse {
+                term,
+                follower,
+                success,
+                match_index,
+            }
         }
         5 => {
             let term = get_u64(bytes, &mut cursor)?;
@@ -897,14 +956,16 @@ pub fn deserialize_message(bytes: &[u8]) -> Result<RaftMessage> {
             let last_included_term = get_u64(bytes, &mut cursor)?;
             let offset = get_u64(bytes, &mut cursor)?;
             let data = get_bytes(bytes, &mut cursor)?;
-            let done = *bytes.get(cursor).ok_or_else(|| NetError::Raft { message: "missing done flag".into() })? != 0;
+            let done = *bytes.get(cursor).ok_or_else(|| NetError::Raft {
+                message: "missing done flag".into(),
+            })? != 0;
             cursor += 1;
-            let end = cursor
-                .checked_add(4)
-                .ok_or_else(|| NetError::Raft { message: "raft length overflow".into() })?;
-            let slice = bytes
-                .get(cursor..end)
-                .ok_or_else(|| NetError::Raft { message: "truncated checksum".into() })?;
+            let end = cursor.checked_add(4).ok_or_else(|| NetError::Raft {
+                message: "raft length overflow".into(),
+            })?;
+            let slice = bytes.get(cursor..end).ok_or_else(|| NetError::Raft {
+                message: "truncated checksum".into(),
+            })?;
             let checksum = u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]);
             RaftMessage::InstallSnapshot {
                 term,
@@ -922,11 +983,26 @@ pub fn deserialize_message(bytes: &[u8]) -> Result<RaftMessage> {
             let follower = get_u64(bytes, &mut cursor)?;
             let index = get_u64(bytes, &mut cursor)?;
             let offset = get_u64(bytes, &mut cursor)?;
-            let success = *bytes.get(cursor).ok_or_else(|| NetError::Raft { message: "missing success flag".into() })? != 0;
-            let done = *bytes.get(cursor + 1).ok_or_else(|| NetError::Raft { message: "missing done flag".into() })? != 0;
-            RaftMessage::InstallSnapshotResponse { term, follower, index, offset, success, done }
+            let success = *bytes.get(cursor).ok_or_else(|| NetError::Raft {
+                message: "missing success flag".into(),
+            })? != 0;
+            let done = *bytes.get(cursor + 1).ok_or_else(|| NetError::Raft {
+                message: "missing done flag".into(),
+            })? != 0;
+            RaftMessage::InstallSnapshotResponse {
+                term,
+                follower,
+                index,
+                offset,
+                success,
+                done,
+            }
         }
-        other => return Err(NetError::Raft { message: format!("unknown raft tag {other}") }),
+        other => {
+            return Err(NetError::Raft {
+                message: format!("unknown raft tag {other}"),
+            })
+        }
     })
 }
 
@@ -966,7 +1042,9 @@ impl TcpRaftTransport {
     pub fn local_addr(&self) -> Result<SocketAddr> {
         self.listener
             .as_ref()
-            .ok_or_else(|| NetError::Raft { message: "transport is not bound".into() })?
+            .ok_or_else(|| NetError::Raft {
+                message: "transport is not bound".into(),
+            })?
             .local_addr()
             .map_err(Into::into)
     }
@@ -997,50 +1075,64 @@ impl TcpRaftTransport {
             shutdown: Arc::clone(&shutdown),
             worker: None,
         };
-        self.worker = Some(thread::Builder::new().name("takyonic-raft-tcp".into()).spawn(
-            move || {
-                while !shutdown.load(Ordering::Acquire) {
-                    match listener.accept() {
-                        Ok((mut stream, _)) => {
-                            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                            let header = read_frame_bytes(&mut stream, 18);
-                            let Some(header) = header else { continue };
-                            let len =
-                                u32::from_le_bytes([header[14], header[15], header[16], header[17]])
-                                    as usize;
-                            let Some(tail) = read_frame_bytes(&mut stream, len + 4) else {
-                                continue;
-                            };
-                            let mut bytes = header;
-                            bytes.extend_from_slice(&tail);
-                            let Ok(frame) = Frame::decode(&bytes) else { continue };
-                            if frame.payload.len() < 8 {
-                                continue;
+        self.worker = Some(
+            thread::Builder::new()
+                .name("takyonic-raft-tcp".into())
+                .spawn(move || {
+                    while !shutdown.load(Ordering::Acquire) {
+                        match listener.accept() {
+                            Ok((mut stream, _)) => {
+                                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                                let header = read_frame_bytes(&mut stream, 18);
+                                let Some(header) = header else { continue };
+                                let len = u32::from_le_bytes([
+                                    header[14], header[15], header[16], header[17],
+                                ]) as usize;
+                                let Some(tail) = read_frame_bytes(&mut stream, len + 4) else {
+                                    continue;
+                                };
+                                let mut bytes = header;
+                                bytes.extend_from_slice(&tail);
+                                let Ok(frame) = Frame::decode(&bytes) else {
+                                    continue;
+                                };
+                                if frame.payload.len() < 8 {
+                                    continue;
+                                }
+                                let to = u64::from_le_bytes([
+                                    frame.payload[0],
+                                    frame.payload[1],
+                                    frame.payload[2],
+                                    frame.payload[3],
+                                    frame.payload[4],
+                                    frame.payload[5],
+                                    frame.payload[6],
+                                    frame.payload[7],
+                                ]);
+                                let Ok(message) = deserialize_message(&frame.payload[8..]) else {
+                                    continue;
+                                };
+                                let node = {
+                                    let map = nodes
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                    map.get(&to).cloned()
+                                };
+                                if let Some(node) = node {
+                                    let mut guard = node
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                    guard.handle(message, &transport);
+                                }
                             }
-                            let to = u64::from_le_bytes([
-                                frame.payload[0], frame.payload[1], frame.payload[2], frame.payload[3],
-                                frame.payload[4], frame.payload[5], frame.payload[6], frame.payload[7],
-                            ]);
-                            let Ok(message) = deserialize_message(&frame.payload[8..]) else {
-                                continue;
-                            };
-                            let node = {
-                                let map = nodes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                                map.get(&to).cloned()
-                            };
-                            if let Some(node) = node {
-                                let mut guard = node.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                                guard.handle(message, &transport);
+                            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                                thread::sleep(Duration::from_millis(2));
                             }
+                            Err(_) => break,
                         }
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(2));
-                        }
-                        Err(_) => break,
                     }
-                }
-            },
-        )?);
+                })?,
+        );
         Ok(())
     }
 
@@ -1113,47 +1205,70 @@ impl SimulatedRaftNetwork {
     /// Registers a node.
     pub fn register(&self, node: Arc<Mutex<RaftNode>>) {
         let id = {
-            let guard = node.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let guard = node
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.id()
         };
-        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.nodes.insert(id, node);
     }
 
     /// Sets deterministic delivery delay in ticks.
     pub fn set_delay(&self, delay: u64) {
-        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.delay = delay;
     }
 
     /// Sets a deterministic drop percentage (0..=100).
     pub fn set_drop_rate(&self, rate: u64) {
-        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.drop_rate = rate.min(100);
     }
 
     /// Partitions a node group from the rest (cross-group messages are dropped).
     pub fn partition(&self, group: HashSet<NodeId>) {
-        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.partition = Some(group);
     }
 
     /// Heals all partitions.
     pub fn heal(&self) {
-        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.partition = None;
     }
 
     /// Current logical tick.
     pub fn tick_count(&self) -> u64 {
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.tick
     }
 
     /// Advances one tick, delivers due messages, then ticks every node.
     pub fn step(&self) {
         let due = {
-            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.tick += 1;
             let mut ready = Vec::new();
             let mut remaining = Vec::new();
@@ -1170,25 +1285,37 @@ impl SimulatedRaftNetwork {
         };
         for (to, message) in due {
             let node = {
-                let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.nodes.get(&to).cloned()
             };
             if let Some(node) = node {
-                let mut guard = node.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut guard = node
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 guard.handle(message, self);
             }
         }
         let nodes: Vec<Arc<Mutex<RaftNode>>> = {
-            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut nodes: Vec<_> = state.nodes.values().cloned().collect();
             nodes.sort_by_key(|node| {
-                let guard = node.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let guard = node
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 guard.id()
             });
             nodes
         };
         for node in nodes {
-            let mut guard = node.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut guard = node
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.tick(self);
         }
     }
@@ -1202,12 +1329,17 @@ impl SimulatedRaftNetwork {
 
     /// Finds the current leader id, if elected.
     pub fn leader(&self) -> Option<NodeId> {
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state
             .nodes
             .values()
             .filter_map(|node| {
-                let guard = node.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let guard = node
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 (guard.role() == Role::Leader).then(|| (guard.term(), guard.id()))
             })
             .max_by_key(|(term, _)| *term)
@@ -1217,12 +1349,17 @@ impl SimulatedRaftNetwork {
     /// Proposes a command through the current leader.
     pub fn propose(&self, command: &str) -> Result<()> {
         let leader = {
-            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state
                 .nodes
                 .values()
                 .filter_map(|node| {
-                    let guard = node.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let guard = node
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     (guard.role() == Role::Leader).then(|| (guard.term(), Arc::clone(node)))
                 })
                 .max_by_key(|(term, _)| *term)
@@ -1230,10 +1367,14 @@ impl SimulatedRaftNetwork {
         };
         match leader {
             Some(node) => {
-                let mut guard = node.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut guard = node
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 guard.propose(command, self).map(|_| ())
             }
-            None => Err(NetError::Raft { message: "no leader available".into() }),
+            None => Err(NetError::Raft {
+                message: "no leader available".into(),
+            }),
         }
     }
 
@@ -1244,19 +1385,32 @@ impl SimulatedRaftNetwork {
         S: StateMachine,
     {
         let nodes: Vec<Arc<Mutex<RaftNode>>> = {
-            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.nodes.values().cloned().collect()
         };
         for node in nodes {
-            let mut guard = node.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut guard = node
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut machine = factory(guard.id());
             guard.apply_to(&mut machine)?;
         }
         Ok(())
     }
 
-    fn deliver(&self, from: NodeId, to: NodeId, message: RaftMessage) -> MutexGuard<'_, SimulatedState> {
-        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    fn deliver(
+        &self,
+        from: NodeId,
+        to: NodeId,
+        message: RaftMessage,
+    ) -> MutexGuard<'_, SimulatedState> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let cross_partition = match &state.partition {
             Some(group) => group.contains(&from) != group.contains(&to),
             None => false,
@@ -1310,17 +1464,35 @@ mod tests {
     #[test]
     fn message_serialisation_round_trip() -> Result<()> {
         let messages = [
-            RaftMessage::RequestVote { term: 2, candidate: 1, last_log_index: 3, last_log_term: 2 },
-            RaftMessage::VoteResponse { term: 2, voter: 3, granted: true },
+            RaftMessage::RequestVote {
+                term: 2,
+                candidate: 1,
+                last_log_index: 3,
+                last_log_term: 2,
+            },
+            RaftMessage::VoteResponse {
+                term: 2,
+                voter: 3,
+                granted: true,
+            },
             RaftMessage::AppendEntries {
                 term: 2,
                 leader: 1,
                 prev_index: 1,
                 prev_term: 2,
-                entries: vec![LogEntry { term: 2, index: 2, command: "SELECT 1".into() }],
+                entries: vec![LogEntry {
+                    term: 2,
+                    index: 2,
+                    command: "SELECT 1".into(),
+                }],
                 leader_commit: 1,
             },
-            RaftMessage::AppendResponse { term: 2, follower: 2, success: true, match_index: 2 },
+            RaftMessage::AppendResponse {
+                term: 2,
+                follower: 2,
+                success: true,
+                match_index: 2,
+            },
             RaftMessage::InstallSnapshot {
                 term: 3,
                 leader_id: 1,
@@ -1363,9 +1535,14 @@ mod tests {
         let mut applied = Vec::new();
         network.apply_all(|_| Recording::default())?;
         // apply_all uses fresh state machines, so inspect committed logs instead.
-        let state = network.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = network
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for node in state.nodes.values() {
-            let guard = node.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let guard = node
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             assert_eq!(guard.committed().len(), 2);
         }
         drop(state);
@@ -1392,9 +1569,14 @@ mod tests {
         network.propose("SELECT 1")?;
         network.steps(60);
         {
-            let state = network.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = network
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let leader_node = state.nodes.get(&leader).expect("leader node");
-            let guard = leader_node.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let guard = leader_node
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             assert_eq!(guard.commit_index(), 0);
         }
         network.heal();
@@ -1402,9 +1584,14 @@ mod tests {
         network.propose("SELECT 2")?;
         network.steps(80);
         {
-            let state = network.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = network
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for node in state.nodes.values() {
-                let guard = node.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let guard = node
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 assert_eq!(guard.committed().len(), 1);
             }
         }
@@ -1430,12 +1617,17 @@ mod tests {
         network.propose("SELECT 7")?;
         network.steps(100);
         {
-            let state = network.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = network
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for (id, node) in state.nodes.iter() {
                 if *id == old_leader {
                     continue;
                 }
-                let guard = node.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let guard = node
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 assert_eq!(guard.committed().len(), 1);
             }
         }
@@ -1452,15 +1644,22 @@ mod tests {
         network.steps(80);
         network.propose("SELECT 42")?;
         network.steps(80);
-        let state = network.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = network
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut machines: HashMap<NodeId, Recording> = HashMap::new();
         for node in state.nodes.values() {
-            let mut guard = node.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut guard = node
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let id = guard.id();
             let machine = machines.entry(id).or_default();
             guard.apply_to(machine)?;
         }
-        assert!(machines.values().all(|machine| machine.applied == vec!["SELECT 42".to_owned()]));
+        assert!(machines
+            .values()
+            .all(|machine| machine.applied == vec!["SELECT 42".to_owned()]));
         Ok(())
     }
 
@@ -1484,11 +1683,16 @@ mod tests {
         machines: &mut HashMap<NodeId, Recording>,
     ) -> Result<()> {
         let nodes: Vec<Arc<Mutex<RaftNode>>> = {
-            let state = network.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = network
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.nodes.values().cloned().collect()
         };
         for node in nodes {
-            let mut guard = node.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut guard = node
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let id = guard.id();
             let machine = machines.entry(id).or_default();
             guard.apply_to(machine)?;
@@ -1507,9 +1711,14 @@ mod tests {
         let mut machines = HashMap::new();
         apply_persistent(&network, &mut machines)?;
         let leader = network.leader().ok_or("no leader")?;
-        let state = network.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = network
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let node = state.nodes.get(&leader).ok_or("leader node")?;
-        let guard = node.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = node
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let boundary = guard.snapshot_last_index();
         assert!(boundary >= 3, "no compaction: {boundary}");
         assert!(guard.log.iter().all(|entry| entry.index > boundary));

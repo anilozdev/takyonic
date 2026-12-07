@@ -210,9 +210,9 @@ impl SsTableStats {
     pub fn record(&mut self, raw_len: usize, framed_len: usize, codec: CompressionCodec) {
         // Compare like-for-like: the raw figure includes the same framing
         // overhead the compressed block pays, so the raw codec is exactly 1.0.
-        self.raw_bytes_written = self.raw_bytes_written.saturating_add(
-            (raw_len + BLOCK_FRAME_OVERHEAD) as u64,
-        );
+        self.raw_bytes_written = self
+            .raw_bytes_written
+            .saturating_add((raw_len + BLOCK_FRAME_OVERHEAD) as u64);
         self.compressed_bytes_written = self
             .compressed_bytes_written
             .saturating_add(framed_len as u64);
@@ -405,12 +405,13 @@ fn find_in_block(
     let mut cursor = BLOCK_HEADER_SIZE;
     let mut best: Option<BlockMatch> = None;
     for _ in 0..count {
-        let header_end = cursor
-            .checked_add(ENTRY_HEADER_SIZE)
-            .ok_or(StorageError::CorruptBlock {
-                index,
-                reason: "entry header overflow".to_owned(),
-            })?;
+        let header_end =
+            cursor
+                .checked_add(ENTRY_HEADER_SIZE)
+                .ok_or(StorageError::CorruptBlock {
+                    index,
+                    reason: "entry header overflow".to_owned(),
+                })?;
         if header_end > payload_end {
             return Err(StorageError::CorruptBlock {
                 index,
@@ -438,12 +439,13 @@ fn find_in_block(
         let value = if value_len == TOMBSTONE_VALUE_LEN {
             None
         } else {
-            let value_end = key_end
-                .checked_add(value_len as usize)
-                .ok_or(StorageError::CorruptBlock {
-                    index,
-                    reason: "value length overflow".to_owned(),
-                })?;
+            let value_end =
+                key_end
+                    .checked_add(value_len as usize)
+                    .ok_or(StorageError::CorruptBlock {
+                        index,
+                        reason: "value length overflow".to_owned(),
+                    })?;
             if value_end > payload_end {
                 return Err(StorageError::CorruptBlock {
                     index,
@@ -484,12 +486,13 @@ fn decode_entries(bytes: &[u8], index: usize) -> Result<Vec<SsEntry>> {
     }
     let count = read_u32(bytes, 4) as usize;
     let payload_len = read_u32(bytes, 8) as usize;
-    let payload_end = BLOCK_HEADER_SIZE
-        .checked_add(payload_len)
-        .ok_or(StorageError::CorruptBlock {
-            index,
-            reason: "payload length overflow".to_owned(),
-        })?;
+    let payload_end =
+        BLOCK_HEADER_SIZE
+            .checked_add(payload_len)
+            .ok_or(StorageError::CorruptBlock {
+                index,
+                reason: "payload length overflow".to_owned(),
+            })?;
     if payload_end > bytes.len() {
         return Err(StorageError::CorruptBlock {
             index,
@@ -499,12 +502,13 @@ fn decode_entries(bytes: &[u8], index: usize) -> Result<Vec<SsEntry>> {
     let mut entries = Vec::with_capacity(count);
     let mut cursor = BLOCK_HEADER_SIZE;
     for _ in 0..count {
-        let header_end = cursor
-            .checked_add(ENTRY_HEADER_SIZE)
-            .ok_or(StorageError::CorruptBlock {
-                index,
-                reason: "entry header overflow".to_owned(),
-            })?;
+        let header_end =
+            cursor
+                .checked_add(ENTRY_HEADER_SIZE)
+                .ok_or(StorageError::CorruptBlock {
+                    index,
+                    reason: "entry header overflow".to_owned(),
+                })?;
         if header_end > payload_end {
             return Err(StorageError::CorruptBlock {
                 index,
@@ -580,8 +584,10 @@ fn encode_index(blocks: &[BuiltBlock], stats: SsTableStats) -> Result<Vec<u8>> {
         out.extend_from_slice(&block.zone.min_ts.to_le_bytes());
         out.extend_from_slice(&block.zone.max_ts.to_le_bytes());
         out.extend_from_slice(&block.entry_count.to_le_bytes());
-        let min_len = u32::try_from(block.zone.min_key.len()).map_err(|_| StorageError::Overflow)?;
-        let max_len = u32::try_from(block.zone.max_key.len()).map_err(|_| StorageError::Overflow)?;
+        let min_len =
+            u32::try_from(block.zone.min_key.len()).map_err(|_| StorageError::Overflow)?;
+        let max_len =
+            u32::try_from(block.zone.max_key.len()).map_err(|_| StorageError::Overflow)?;
         out.extend_from_slice(&min_len.to_le_bytes());
         out.extend_from_slice(&max_len.to_le_bytes());
         out.extend_from_slice(&block.zone.min_key);
@@ -604,12 +610,13 @@ fn decode_index(bytes: &[u8]) -> Result<(Vec<BlockMeta>, SsTableStats)> {
         });
     }
     let checksum_at = bytes.len() - 4;
-    let stats_at = checksum_at
-        .checked_sub(INDEX_STATS_SIZE)
-        .ok_or(StorageError::CorruptSsTable {
-            path: "index".to_owned(),
-            reason: "index stats truncated".to_owned(),
-        })?;
+    let stats_at =
+        checksum_at
+            .checked_sub(INDEX_STATS_SIZE)
+            .ok_or(StorageError::CorruptSsTable {
+                path: "index".to_owned(),
+                reason: "index stats truncated".to_owned(),
+            })?;
     if crc32(&bytes[..checksum_at]) != read_u32(bytes, checksum_at) {
         return Err(StorageError::CorruptSsTable {
             path: "index".to_owned(),
@@ -637,12 +644,13 @@ fn decode_index(bytes: &[u8]) -> Result<(Vec<BlockMeta>, SsTableStats)> {
     }
     let mut blocks = Vec::with_capacity(count);
     for _ in 0..count {
-        let end = cursor
-            .checked_add(INDEX_ENTRY_FIXED_SIZE)
-            .ok_or(StorageError::CorruptSsTable {
-                path: "index".to_owned(),
-                reason: "entry overflow".to_owned(),
-            })?;
+        let end =
+            cursor
+                .checked_add(INDEX_ENTRY_FIXED_SIZE)
+                .ok_or(StorageError::CorruptSsTable {
+                    path: "index".to_owned(),
+                    reason: "entry overflow".to_owned(),
+                })?;
         if end > stats_at {
             return Err(StorageError::CorruptSsTable {
                 path: "index".to_owned(),
@@ -697,11 +705,28 @@ fn meta_from_blocks(
     file_size: u64,
     stats: SsTableStats,
 ) -> SsTableMeta {
-    let first = blocks.first().map(|block| block.zone.min_key.clone()).unwrap_or_default();
-    let last = blocks.last().map(|block| block.zone.max_key.clone()).unwrap_or_default();
-    let min_ts = blocks.iter().map(|block| block.zone.min_ts).min().unwrap_or(0);
-    let max_ts = blocks.iter().map(|block| block.zone.max_ts).max().unwrap_or(0);
-    let entry_count = blocks.iter().map(|block| u64::from(block.entry_count)).sum();
+    let first = blocks
+        .first()
+        .map(|block| block.zone.min_key.clone())
+        .unwrap_or_default();
+    let last = blocks
+        .last()
+        .map(|block| block.zone.max_key.clone())
+        .unwrap_or_default();
+    let min_ts = blocks
+        .iter()
+        .map(|block| block.zone.min_ts)
+        .min()
+        .unwrap_or(0);
+    let max_ts = blocks
+        .iter()
+        .map(|block| block.zone.max_ts)
+        .max()
+        .unwrap_or(0);
+    let entry_count = blocks
+        .iter()
+        .map(|block| u64::from(block.entry_count))
+        .sum();
     SsTableMeta {
         id,
         level,
@@ -828,10 +853,22 @@ impl SsTableBuilder {
         let framed_len = framed.len();
         self.stats.record(padded, framed_len, used_codec);
         let zone = ZoneMap::new(
-            entries.first().map_or_else(Vec::new, |entry| entry.key.clone()),
-            entries.last().map_or_else(Vec::new, |entry| entry.key.clone()),
-            entries.iter().map(|entry| entry.commit_ts).min().unwrap_or(0),
-            entries.iter().map(|entry| entry.commit_ts).max().unwrap_or(0),
+            entries
+                .first()
+                .map_or_else(Vec::new, |entry| entry.key.clone()),
+            entries
+                .last()
+                .map_or_else(Vec::new, |entry| entry.key.clone()),
+            entries
+                .iter()
+                .map(|entry| entry.commit_ts)
+                .min()
+                .unwrap_or(0),
+            entries
+                .iter()
+                .map(|entry| entry.commit_ts)
+                .max()
+                .unwrap_or(0),
         );
         self.blocks.push(BuiltBlock {
             bytes: framed,
@@ -844,12 +881,7 @@ impl SsTableBuilder {
     }
 
     /// Writes the completed table to `dir/sst-{id}-L{level}.sst`.
-    pub fn finish(
-        mut self,
-        dir: impl AsRef<Path>,
-        id: u64,
-        level: u32,
-    ) -> Result<SsTableMeta> {
+    pub fn finish(mut self, dir: impl AsRef<Path>, id: u64, level: u32) -> Result<SsTableMeta> {
         self.flush_block()?;
         let dir = dir.as_ref();
         fs::create_dir_all(dir)?;
@@ -910,7 +942,14 @@ impl SsTableBuilder {
                 entry_count: block.entry_count,
             })
             .collect();
-        Ok(meta_from_blocks(id, level, &path, &block_metas, file_size, self.stats))
+        Ok(meta_from_blocks(
+            id,
+            level,
+            &path,
+            &block_metas,
+            file_size,
+            self.stats,
+        ))
     }
 }
 
@@ -964,10 +1003,7 @@ impl SsTableReader {
     }
 
     /// Opens an SSTable using a shared bounded block cache when supplied.
-    pub fn open_with_cache(
-        path: impl AsRef<Path>,
-        cache: Option<Arc<BlockCache>>,
-    ) -> Result<Self> {
+    pub fn open_with_cache(path: impl AsRef<Path>, cache: Option<Arc<BlockCache>>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         let file = OpenOptions::new().read(true).open(&path)?;
         let file_len = file.metadata()?.len() as usize;
@@ -984,7 +1020,10 @@ impl SsTableReader {
         read_exact_at(&file, &mut header, 0)?;
         if header[0..8] != SSTABLE_MAGIC {
             return Err(StorageError::InvalidSsTableMagic {
-                found: [header[0], header[1], header[2], header[3], header[4], header[5], header[6], header[7]],
+                found: [
+                    header[0], header[1], header[2], header[3], header[4], header[5], header[6],
+                    header[7],
+                ],
             });
         }
         if header[8] != SSTABLE_VERSION {
@@ -1025,12 +1064,13 @@ impl SsTableReader {
         let blocks: BlockIndex = Arc::from(decoded);
         for (index, block) in blocks.iter().enumerate() {
             let start = block.offset as usize;
-            let end = start
-                .checked_add(block.length as usize)
-                .ok_or(StorageError::CorruptBlock {
-                    index,
-                    reason: "block range overflow".to_owned(),
-                })?;
+            let end =
+                start
+                    .checked_add(block.length as usize)
+                    .ok_or(StorageError::CorruptBlock {
+                        index,
+                        reason: "block range overflow".to_owned(),
+                    })?;
             if start < SSTABLE_HEADER_SIZE || end > bloom_offset {
                 return Err(StorageError::CorruptBlock {
                     index,
@@ -1167,7 +1207,9 @@ impl SsTableReader {
             for entry in self.read_block(index)? {
                 if entry.key == key
                     && entry.commit_ts <= read_ts
-                    && best.as_ref().map_or(true, |current| entry.commit_ts > current.commit_ts)
+                    && best
+                        .as_ref()
+                        .map_or(true, |current| entry.commit_ts > current.commit_ts)
                 {
                     best = Some(entry);
                 }
@@ -1337,7 +1379,10 @@ mod tests {
             reader.get(b"a:1", 100)?.map(|entry| entry.value),
             Some(Some(b"one".to_vec()))
         );
-        assert_eq!(reader.get(b"b:1", 8)?.map(|entry| entry.value), Some(Some(b"three".to_vec())));
+        assert_eq!(
+            reader.get(b"b:1", 8)?.map(|entry| entry.value),
+            Some(Some(b"three".to_vec()))
+        );
         assert_eq!(reader.get(b"b:1", 9)?.map(|entry| entry.value), Some(None));
         assert!(reader.get(b"b:1", 4)?.is_none());
         assert_eq!(reader.get(b"missing", 100)?, None);
@@ -1374,47 +1419,56 @@ mod tests {
         let scanned = reader.range_scan(b"key:0005", b"key:0007", 100, 10)?;
         assert_eq!(scanned.len(), 2);
         let stats = reader.stats();
-        assert!(stats.blocks_pruned_by_zone > 0, "no blocks pruned: {stats:?}");
+        assert!(
+            stats.blocks_pruned_by_zone > 0,
+            "no blocks pruned: {stats:?}"
+        );
         assert!(stats.blocks_read < stats.blocks_total);
         let _ = fs::remove_dir_all(&dir);
         Ok(())
     }
 
     #[test]
-    fn concurrent_scans_share_one_reader_safely() -> std::result::Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!(
-            "takyonic-sst-concurrent-{}",
-            std::process::id()
-        ));
+    fn concurrent_scans_share_one_reader_safely(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir =
+            std::env::temp_dir().join(format!("takyonic-sst-concurrent-{}", std::process::id()));
         let mut builder = SsTableBuilder::new(256);
         for index in 0..64_u32 {
             let key = format!("k:{index:04}");
             let value = index.to_le_bytes();
-            builder.add(key.as_bytes(), Some(&value), u64::from(index), u64::from(index));
+            builder.add(
+                key.as_bytes(),
+                Some(&value),
+                u64::from(index),
+                u64::from(index),
+            );
         }
         let meta = builder.finish(&dir, 9, 0)?;
         let reader = std::sync::Arc::new(SsTableReader::open(&meta.path)?);
         std::thread::scope(
             |scope| -> std::result::Result<(), Box<dyn std::error::Error>> {
-            let mut handles = Vec::new();
-            for worker in 0..4_u32 {
-                let reader = std::sync::Arc::clone(&reader);
-                handles.push(scope.spawn(move || -> Result<()> {
-                    for operation in 0..100_u32 {
-                        let first = (operation + worker * 7) % 60;
-                        let start = format!("k:{first:04}");
-                        let end = format!("k:{:04}", first + 4);
-                        let rows = reader.range_scan(start.as_bytes(), end.as_bytes(), 100, 8)?;
-                        assert!(rows.iter().all(|row| row.key.starts_with(b"k:")));
-                    }
-                    Ok(())
-                }));
-            }
-            for handle in handles {
-                handle.join().map_err(|_| "scan worker panicked")??;
-            }
-            Ok(())
-        })?;
+                let mut handles = Vec::new();
+                for worker in 0..4_u32 {
+                    let reader = std::sync::Arc::clone(&reader);
+                    handles.push(scope.spawn(move || -> Result<()> {
+                        for operation in 0..100_u32 {
+                            let first = (operation + worker * 7) % 60;
+                            let start = format!("k:{first:04}");
+                            let end = format!("k:{:04}", first + 4);
+                            let rows =
+                                reader.range_scan(start.as_bytes(), end.as_bytes(), 100, 8)?;
+                            assert!(rows.iter().all(|row| row.key.starts_with(b"k:")));
+                        }
+                        Ok(())
+                    }));
+                }
+                for handle in handles {
+                    handle.join().map_err(|_| "scan worker panicked")??;
+                }
+                Ok(())
+            },
+        )?;
         let _ = fs::remove_dir_all(&dir);
         Ok(())
     }

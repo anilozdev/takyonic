@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use takyonic_core::TableId;
-use takyonic_index::{FullTextIndex, FtsPostingCache};
+use takyonic_index::{FtsPostingCache, FullTextIndex};
 use takyonic_storage::{StorageEngine, StorageError};
 
 static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -71,8 +71,10 @@ fn posting_cache_invalidates_on_update_and_delete() -> Result<(), Box<dyn Error>
         let reader = scope.spawn(move || -> Result<(), StorageError> {
             for _ in 0..8 {
                 let tx = reader_engine.begin_read_only();
-                let hits = reader_index.search(&tx, "alpha", 5).map_err(|error| StorageError::InvalidTransactionState {
-                    message: error.to_string(),
+                let hits = reader_index.search(&tx, "alpha", 5).map_err(|error| {
+                    StorageError::InvalidTransactionState {
+                        message: error.to_string(),
+                    }
                 })?;
                 assert!(hits.len() <= 2);
                 tx.rollback()?;
@@ -80,8 +82,10 @@ fn posting_cache_invalidates_on_update_and_delete() -> Result<(), Box<dyn Error>
             Ok(())
         });
         let mut tx = engine.begin_read_write();
-        index.delete_document(&mut tx, b"doc2").map_err(|error| StorageError::InvalidTransactionState {
-            message: error.to_string(),
+        index.delete_document(&mut tx, b"doc2").map_err(|error| {
+            StorageError::InvalidTransactionState {
+                message: error.to_string(),
+            }
         })?;
         tx.commit()?;
         reader.join().map_err(|_| "reader panicked")??;

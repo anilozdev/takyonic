@@ -92,7 +92,9 @@ mod tests {
         };
         assert!(err.to_string().contains("UNIQUE index"));
         assert!(err.source().is_none());
-        let storage = IndexError::from(StorageError::InvalidArgument { message: "x".into() });
+        let storage = IndexError::from(StorageError::InvalidArgument {
+            message: "x".into(),
+        });
         assert!(storage.source().is_some());
     }
 }

@@ -1,8 +1,8 @@
 //! Query engine facade tying TQL, catalog, planner, and VM together.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -49,7 +49,6 @@ impl TxHandle<'_> {
         }
         Ok(())
     }
-
 }
 
 impl Deref for TxHandle<'_> {
@@ -107,7 +106,10 @@ fn find_conflict(
     Ok(None)
 }
 
-fn returning_columns(projections: &[crate::planner::Projection], row_columns: &[String]) -> Vec<String> {
+fn returning_columns(
+    projections: &[crate::planner::Projection],
+    row_columns: &[String],
+) -> Vec<String> {
     let mut out = Vec::new();
     for projection in projections {
         match &projection.expr {
@@ -140,9 +142,8 @@ fn project_returning(
                     .filter(|(column, _)| !column.starts_with("excluded."))
                     .map(|(_, value)| value.clone()),
             ),
-            Some(expr) => out.push(
-                crate::planner::eval_row_expr(expr, columns, values).unwrap_or(Value::Null),
-            ),
+            Some(expr) => out
+                .push(crate::planner::eval_row_expr(expr, columns, values).unwrap_or(Value::Null)),
         }
     }
     out
@@ -328,7 +329,8 @@ impl QueryEngine {
         let catalog = Catalog::with_cache(engine.clone(), cache.clone());
         let stats = StatsStore::with_cache(engine.clone(), cache.clone());
         let planner = Planner::new(catalog.clone(), stats.clone());
-        let runtime = IndexRuntime::with_fts_cache(catalog.clone(), Arc::new(FtsPostingCache::new()));
+        let runtime =
+            IndexRuntime::with_fts_cache(catalog.clone(), Arc::new(FtsPostingCache::new()));
         Ok(Self {
             engine,
             catalog,
@@ -419,7 +421,11 @@ impl QueryEngine {
     }
 
     /// Parses, binds `$1..$n`, plans, compiles, and executes one TQL statement.
-    pub fn execute_with_params(&self, sql: &str, params: &[takyonic_core::Value]) -> Result<QueryResult> {
+    pub fn execute_with_params(
+        &self,
+        sql: &str,
+        params: &[takyonic_core::Value],
+    ) -> Result<QueryResult> {
         let mut arena = QueryArena::new();
         let root = self.parse(sql, &mut arena)?;
         bind_parameters(&mut arena, root, params)?;
@@ -467,23 +473,34 @@ impl QueryEngine {
             PlanKind::Select { projections, .. } => projections
                 .iter()
                 .map(|projection| {
-                    projection.alias.clone().unwrap_or_else(|| match &projection.expr {
-                        Some(ScalarExpr::Field(path)) => path
-                            .last()
-                            .cloned()
-                            .unwrap_or_else(|| "?column?".to_owned()),
-                        Some(ScalarExpr::TimeBucket { .. }) => "time_bucket".to_owned(),
-                        Some(ScalarExpr::SystemFunc(name)) => name.clone(),
-                        Some(ScalarExpr::Cast { type_name, .. }) => format!("expr::{type_name}"),
-                        Some(ScalarExpr::Window { alias, .. }) => alias.clone(),
-                        Some(ScalarExpr::Extended(extended)) => crate::planner::expr_column(&ScalarExpr::Extended(extended.clone())),
-                        _ => "?column?".to_owned(),
-                    })
+                    projection
+                        .alias
+                        .clone()
+                        .unwrap_or_else(|| match &projection.expr {
+                            Some(ScalarExpr::Field(path)) => path
+                                .last()
+                                .cloned()
+                                .unwrap_or_else(|| "?column?".to_owned()),
+                            Some(ScalarExpr::TimeBucket { .. }) => "time_bucket".to_owned(),
+                            Some(ScalarExpr::SystemFunc(name)) => name.clone(),
+                            Some(ScalarExpr::Cast { type_name, .. }) => {
+                                format!("expr::{type_name}")
+                            }
+                            Some(ScalarExpr::Window { alias, .. }) => alias.clone(),
+                            Some(ScalarExpr::Extended(extended)) => {
+                                crate::planner::expr_column(&ScalarExpr::Extended(extended.clone()))
+                            }
+                            _ => "?column?".to_owned(),
+                        })
                 })
                 .collect(),
             PlanKind::Window { columns, .. } => columns.clone(),
             PlanKind::VectorWindow { columns_out, .. } => columns_out.clone(),
-            PlanKind::VectorAggregate { group_by, aggregates, .. } => {
+            PlanKind::VectorAggregate {
+                group_by,
+                aggregates,
+                ..
+            } => {
                 let mut names = group_by.clone();
                 names.extend(aggregates.iter().map(|(_, _, alias)| alias.clone()));
                 names
@@ -511,20 +528,27 @@ impl QueryEngine {
                 value: value.clone(),
             }),
             StatementKind::Show { name } => Some(SessionCommand::Show { name: name.clone() }),
-            StatementKind::Begin { isolation, read_only } => Some(SessionCommand::Begin {
+            StatementKind::Begin {
+                isolation,
+                read_only,
+            } => Some(SessionCommand::Begin {
                 isolation: *isolation,
                 read_only: *read_only,
             }),
-            StatementKind::SetTransaction { isolation, read_only, session_default } => {
-                Some(SessionCommand::SetTransaction {
-                    isolation: *isolation,
-                    read_only: *read_only,
-                    session_default: *session_default,
-                })
-            }
+            StatementKind::SetTransaction {
+                isolation,
+                read_only,
+                session_default,
+            } => Some(SessionCommand::SetTransaction {
+                isolation: *isolation,
+                read_only: *read_only,
+                session_default: *session_default,
+            }),
             StatementKind::Commit => Some(SessionCommand::Commit),
             StatementKind::Rollback => Some(SessionCommand::Rollback),
-            StatementKind::Savepoint { name } => Some(SessionCommand::Savepoint { name: name.clone() }),
+            StatementKind::Savepoint { name } => {
+                Some(SessionCommand::Savepoint { name: name.clone() })
+            }
             StatementKind::ReleaseSavepoint { name } => {
                 Some(SessionCommand::ReleaseSavepoint { name: name.clone() })
             }
@@ -568,7 +592,9 @@ impl QueryEngine {
                     StatementKind::Insert { .. } => format!("INSERT 0 {affected}"),
                     StatementKind::Update { .. } => format!("UPDATE {affected}"),
                     StatementKind::Delete { .. } => format!("DELETE {affected}"),
-                    StatementKind::Set { .. } | StatementKind::SetTransaction { .. } => "SET".to_owned(),
+                    StatementKind::Set { .. } | StatementKind::SetTransaction { .. } => {
+                        "SET".to_owned()
+                    }
                     StatementKind::Show { .. } => "SHOW".to_owned(),
                     StatementKind::Truncate { .. } => format!("TRUNCATE {affected}"),
                     StatementKind::Begin { .. } => "BEGIN".to_owned(),
@@ -597,7 +623,9 @@ impl QueryEngine {
             ..
         } = &plan.kind
         else {
-            return Err(QueryError::Internal { message: "not an INSERT plan".into() });
+            return Err(QueryError::Internal {
+                message: "not an INSERT plan".into(),
+            });
         };
         let mut tx = match external {
             Some(tx) => TxHandle::Borrowed(tx),
@@ -610,7 +638,9 @@ impl QueryEngine {
                 .iter()
                 .find(|(name, _)| name == "id")
                 .map(|(_, value)| value.clone())
-                .ok_or_else(|| QueryError::Semantic { message: "INSERT requires id".into() })?;
+                .ok_or_else(|| QueryError::Semantic {
+                    message: "INSERT requires id".into(),
+                })?;
             // Match the bytecode `InsertRow` key encoding exactly: string keys
             // are raw UTF-8, integer keys are big-endian bytes. Text keys here
             // would miss the stored row and trip UNIQUE index validation.
@@ -631,12 +661,14 @@ impl QueryEngine {
                 if *conflict_nothing {
                     continue;
                 }
-                let (conflict_key, old) = found
-                    .clone()
-                    .ok_or_else(|| QueryError::Internal { message: "lost conflict row".into() })?;
+                let (conflict_key, old) = found.clone().ok_or_else(|| QueryError::Internal {
+                    message: "lost conflict row".into(),
+                })?;
                 let old_fields = crate::row::RowView::new(&old)?.fields()?;
-                let mut columns: Vec<String> = old_fields.iter().map(|(name, _)| name.clone()).collect();
-                let mut values: Vec<Value> = old_fields.iter().map(|(_, value)| value.clone()).collect();
+                let mut columns: Vec<String> =
+                    old_fields.iter().map(|(name, _)| name.clone()).collect();
+                let mut values: Vec<Value> =
+                    old_fields.iter().map(|(_, value)| value.clone()).collect();
                 for (name, value) in row {
                     columns.push(format!("excluded.{name}"));
                     values.push(value.clone());
@@ -692,9 +724,9 @@ impl QueryEngine {
         if returning.is_empty() {
             Ok(QueryResult::Affected(affected))
         } else {
-            let row_columns = rows
-                .first()
-                .map_or_else(Vec::new, |row| row.iter().map(|(name, _)| name.clone()).collect());
+            let row_columns = rows.first().map_or_else(Vec::new, |row| {
+                row.iter().map(|(name, _)| name.clone()).collect()
+            });
             Ok(QueryResult::Rows {
                 columns: returning_columns(returning, &row_columns),
                 rows: output,
@@ -728,8 +760,9 @@ impl QueryEngine {
     /// sibling temporary file, `sync_all`, and `rename`.
     pub fn backup_to(&self, path: &Path) -> Result<QueryResult> {
         let bytes = self.engine.export_snapshot()?;
-        let snapshot = SnapshotData::from_bytes(&bytes)
-            .map_err(|error| QueryError::Backup { message: error.to_string() })?;
+        let snapshot = SnapshotData::from_bytes(&bytes).map_err(|error| QueryError::Backup {
+            message: error.to_string(),
+        })?;
         let display = path.to_string_lossy().into_owned();
         let temporary = PathBuf::from(format!("{display}.tmp.{}", std::process::id()));
         let write = (|| -> std::io::Result<()> {
@@ -740,14 +773,22 @@ impl QueryEngine {
         })();
         if let Err(error) = write {
             let _ = fs::remove_file(&temporary);
-            return Err(QueryError::Backup { message: error.to_string() });
+            return Err(QueryError::Backup {
+                message: error.to_string(),
+            });
         }
         if let Err(error) = fs::rename(&temporary, path) {
             let _ = fs::remove_file(&temporary);
-            return Err(QueryError::Backup { message: error.to_string() });
+            return Err(QueryError::Backup {
+                message: error.to_string(),
+            });
         }
         Ok(QueryResult::Rows {
-            columns: vec!["path".to_owned(), "bytes_written".to_owned(), "snapshot_ts".to_owned()],
+            columns: vec![
+                "path".to_owned(),
+                "bytes_written".to_owned(),
+                "snapshot_ts".to_owned(),
+            ],
             rows: vec![vec![
                 Value::String(display),
                 Value::Int64(bytes.len() as i64),
@@ -763,16 +804,25 @@ impl QueryEngine {
         let mut bytes = Vec::new();
         File::open(path)
             .and_then(|mut file| file.read_to_end(&mut bytes))
-            .map_err(|error| QueryError::Restore { message: error.to_string() })?;
-        let snapshot = SnapshotData::from_bytes(&bytes)
-            .map_err(|error| QueryError::Restore { message: error.to_string() })?;
+            .map_err(|error| QueryError::Restore {
+                message: error.to_string(),
+            })?;
+        let snapshot = SnapshotData::from_bytes(&bytes).map_err(|error| QueryError::Restore {
+            message: error.to_string(),
+        })?;
         self.engine
             .install_snapshot(&bytes)
-            .map_err(|error| QueryError::Restore { message: error.to_string() })?;
+            .map_err(|error| QueryError::Restore {
+                message: error.to_string(),
+            })?;
         self.cache.invalidate();
         self.runtime.invalidate_fts_cache();
         Ok(QueryResult::Rows {
-            columns: vec!["path".to_owned(), "bytes_read".to_owned(), "restored_ts".to_owned()],
+            columns: vec![
+                "path".to_owned(),
+                "bytes_read".to_owned(),
+                "restored_ts".to_owned(),
+            ],
             rows: vec![vec![
                 Value::String(display),
                 Value::Int64(bytes.len() as i64),
@@ -798,7 +848,8 @@ impl QueryEngine {
         let runtime = self.runtime.clone();
         match &plan.kind {
             PlanKind::CreateTable { meta, indexes } => {
-                self.catalog.create(&meta.name, meta.mode, meta.fields.clone())?;
+                self.catalog
+                    .create(&meta.name, meta.mode, meta.fields.clone())?;
                 for definition in indexes {
                     self.catalog.create_index(definition)?;
                 }
@@ -826,7 +877,10 @@ impl QueryEngine {
             }),
             PlanKind::CreateIndex { definition } => {
                 self.catalog.create_index(definition)?;
-                Ok(QueryResult::Message(format!("created index {}", definition.name)))
+                Ok(QueryResult::Message(format!(
+                    "created index {}",
+                    definition.name
+                )))
             }
             PlanKind::DropIndex { name } => {
                 self.catalog.drop_index(name)?;
@@ -838,15 +892,21 @@ impl QueryEngine {
                     Some(tx) => TxHandle::Borrowed(tx),
                     None => TxHandle::Owned(self.engine.begin_read_only()),
                 };
-                let outcome = Vm::new(program)
-                    .with_runtime(runtime)
-                    .run(&mut tx)?;
+                let outcome = Vm::new(program).with_runtime(runtime).run(&mut tx)?;
                 Ok(self.select_result(outcome))
             }
-            PlanKind::AlterTable { name, action, default_value } => {
+            PlanKind::AlterTable {
+                name,
+                action,
+                default_value,
+            } => {
                 use crate::ast::AlterAction as A;
                 let schema = match action {
-                    A::AddColumn { field, if_not_exists, .. } => SchemaAction::AddColumn {
+                    A::AddColumn {
+                        field,
+                        if_not_exists,
+                        ..
+                    } => SchemaAction::AddColumn {
                         field: FieldSchema {
                             name: crate::catalog::normalize_name(&field.name),
                             field_type: field.field_type,
@@ -855,7 +915,10 @@ impl QueryEngine {
                         default: default_value.clone(),
                         if_not_exists: *if_not_exists,
                     },
-                    A::DropColumn { name: column, if_exists } => SchemaAction::DropColumn {
+                    A::DropColumn {
+                        name: column,
+                        if_exists,
+                    } => SchemaAction::DropColumn {
                         name: crate::catalog::normalize_name(column),
                         if_exists: *if_exists,
                     },
@@ -919,7 +982,8 @@ impl QueryEngine {
                 Ok(QueryResult::Message(format!("unrelated ->{edge}->")))
             }
             PlanKind::With { ctes, inner } => {
-                let mut materialised: HashMap<String, (Vec<String>, Vec<Vec<Value>>)> = HashMap::new();
+                let mut materialised: HashMap<String, (Vec<String>, Vec<Vec<Value>>)> =
+                    HashMap::new();
                 for cte in ctes {
                     let plan = rewrite_plan(&cte.plan, &materialised);
                     if let QueryResult::Rows { rows, .. } =
@@ -947,7 +1011,9 @@ impl QueryEngine {
                     return self.apply_on_conflict(plan, external);
                 }
                 let returned = match return_select {
-                    Some(companion) => Some(self.returning_rows(companion, external.as_deref_mut())?),
+                    Some(companion) => {
+                        Some(self.returning_rows(companion, external.as_deref_mut())?)
+                    }
                     None => None,
                 };
                 let program = Compiler::compile(plan)?;
@@ -955,9 +1021,7 @@ impl QueryEngine {
                     Some(tx) => TxHandle::Borrowed(tx),
                     None => TxHandle::Owned(self.engine.begin_read_write()),
                 };
-                let outcome = Vm::new(program)
-                    .with_runtime(runtime)
-                    .run(&mut tx)?;
+                let outcome = Vm::new(program).with_runtime(runtime).run(&mut tx)?;
                 tx.commit_owned()?;
                 for row in rows {
                     self.stats.observe(&self.table_name(plan), row)?;
@@ -966,7 +1030,11 @@ impl QueryEngine {
             }
             PlanKind::SystemSet { scope, name, value } => Ok(QueryResult::Message(format!(
                 "SET {}{name} = {value}",
-                if *scope == SetScope::Local { "LOCAL " } else { "" }
+                if *scope == SetScope::Local {
+                    "LOCAL "
+                } else {
+                    ""
+                }
             ))),
             PlanKind::SystemShow { name, value } => Ok(QueryResult::Rows {
                 columns: vec![name.clone()],
@@ -989,9 +1057,12 @@ impl QueryEngine {
                 } else {
                     // DELETE must capture rows before they are tombstoned;
                     // UPDATE reads after the write so RETURNING sees new values.
-                    let deleted_return = if let PlanKind::Delete { return_select, .. } = &plan.kind {
+                    let deleted_return = if let PlanKind::Delete { return_select, .. } = &plan.kind
+                    {
                         match return_select {
-                            Some(companion) => Some(self.returning_rows(companion, external.as_deref_mut())?),
+                            Some(companion) => {
+                                Some(self.returning_rows(companion, external.as_deref_mut())?)
+                            }
                             None => None,
                         }
                     } else {
@@ -1008,7 +1079,8 @@ impl QueryEngine {
                     if plan.is_read_only() {
                         return Ok(self.select_result(outcome));
                     }
-                    let updated_return = if let PlanKind::Update { return_select, .. } = &plan.kind {
+                    let updated_return = if let PlanKind::Update { return_select, .. } = &plan.kind
+                    {
                         match return_select {
                             Some(companion) => Some(self.returning_rows(companion, external)?),
                             None => None,
@@ -1059,7 +1131,9 @@ impl QueryEngine {
 
     /// Installs a snapshot, replacing local state without a restart.
     pub fn install_snapshot(&self, bytes: &[u8]) -> Result<u64> {
-        self.engine.install_snapshot(bytes).map_err(QueryError::from)
+        self.engine
+            .install_snapshot(bytes)
+            .map_err(QueryError::from)
     }
 
     /// Returns the `EXPLAIN` text for a statement under the current statistics.
@@ -1084,15 +1158,21 @@ mod tests {
 
     #[test]
     fn facade_lifecycle() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("takyonic-query-facade-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("takyonic-query-facade-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let db = QueryEngine::open(&dir)?;
         assert_eq!(
             db.execute("CREATE TABLE t FLEXIBLE (id STRING, age INT)")?,
             QueryResult::Message("created table t".to_owned())
         );
-        assert_eq!(db.execute("INSERT INTO t (id, age) VALUES ('a', 1)")?, QueryResult::Affected(1));
-        let QueryResult::Rows { columns, rows } = db.execute("SELECT id, age FROM t WHERE id = 'a'")? else {
+        assert_eq!(
+            db.execute("INSERT INTO t (id, age) VALUES ('a', 1)")?,
+            QueryResult::Affected(1)
+        );
+        let QueryResult::Rows { columns, rows } =
+            db.execute("SELECT id, age FROM t WHERE id = 'a'")?
+        else {
             return Err("expected rows".into());
         };
         assert_eq!(columns, vec!["id".to_owned(), "age".to_owned()]);
@@ -1104,8 +1184,8 @@ mod tests {
 
     #[test]
     fn group_by_over_cte_and_derived_table() -> Result<()> {
-        let dir = std::env::temp_dir()
-            .join(format!("takyonic-query-cte-group-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("takyonic-query-cte-group-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let db = QueryEngine::open(&dir)?;
         db.execute("CREATE TABLE events FLEXIBLE (id STRING, ts INT, value INT, grp STRING)")?;
@@ -1117,10 +1197,14 @@ mod tests {
         let QueryResult::Rows { columns, rows } = db.execute(
             "WITH b AS (SELECT grp, value FROM events) \
              SELECT grp, COUNT(*) AS n, SUM(value) AS total FROM b GROUP BY grp ORDER BY grp",
-        )? else {
+        )?
+        else {
             return Err("expected CTE aggregate rows".into());
         };
-        assert_eq!(columns, vec!["grp".to_owned(), "n".to_owned(), "total".to_owned()]);
+        assert_eq!(
+            columns,
+            vec!["grp".to_owned(), "n".to_owned(), "total".to_owned()]
+        );
         assert_eq!(rows.len(), 2, "GROUP BY was dropped over a CTE: {rows:?}");
         assert_eq!(rows[0][1], Value::Int64(2));
         assert_eq!(rows[0][2], Value::Float64(30.0));
@@ -1130,11 +1214,16 @@ mod tests {
         let QueryResult::Rows { columns, rows } = db.execute(
             "SELECT grp, COUNT(*) AS n FROM (SELECT grp FROM events) d \
              GROUP BY grp ORDER BY grp",
-        )? else {
+        )?
+        else {
             return Err("expected derived-table aggregate rows".into());
         };
         assert_eq!(columns, vec!["grp".to_owned(), "n".to_owned()]);
-        assert_eq!(rows.len(), 2, "GROUP BY was dropped over a derived table: {rows:?}");
+        assert_eq!(
+            rows.len(),
+            2,
+            "GROUP BY was dropped over a derived table: {rows:?}"
+        );
         assert_eq!(rows[0][1], Value::Int64(2));
         assert_eq!(rows[1][1], Value::Int64(1));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1162,7 +1251,11 @@ mod tests {
                 return Err("expected window rows".into());
             };
             assert_eq!(columns, vec!["id".to_owned(), "rn".to_owned()]);
-            assert_eq!(rows.len(), 3, "hidden window keys changed the row count: {rows:?}");
+            assert_eq!(
+                rows.len(),
+                3,
+                "hidden window keys changed the row count: {rows:?}"
+            );
             assert_eq!(rows[0][1], Value::Int64(2));
             assert_eq!(rows[1][1], Value::Int64(1));
             assert_eq!(rows[2][1], Value::Int64(1));

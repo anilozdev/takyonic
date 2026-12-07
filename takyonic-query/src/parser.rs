@@ -3,12 +3,10 @@
 use takyonic_core::{ArenaRef, FieldType, QueryArena, SchemaMode};
 
 use crate::ast::{
-    parse_interval, AggFunc, Assignment, BinaryOp, Expr, ExprId, ExtendedExpr, FieldDef, FrameBound,
-    IndexKind,
-    ConflictAction, Cte, JoinClause, JoinKind, ListId, OnConflictClause, OrderTerm, Projection,
-    AlterAction, IsolationLevel, RecordIdLit, SetOpKind, SetScope, Source, SubqueryKind,
-    Statement, StatementKind, StmtId, TableRef, UnaryOp,
-    WindowFrame, WindowFunc, WindowOrder,
+    parse_interval, AggFunc, AlterAction, Assignment, BinaryOp, ConflictAction, Cte, Expr, ExprId,
+    ExtendedExpr, FieldDef, FrameBound, IndexKind, IsolationLevel, JoinClause, JoinKind, ListId,
+    OnConflictClause, OrderTerm, Projection, RecordIdLit, SetOpKind, SetScope, Source, Statement,
+    StatementKind, StmtId, SubqueryKind, TableRef, UnaryOp, WindowFrame, WindowFunc, WindowOrder,
 };
 use crate::error::{QueryError, Result};
 use crate::lexer::{Lexer, Span, Token, TokenKind};
@@ -54,7 +52,9 @@ impl<'a> PrattParser<'a> {
     }
 
     fn peek(&self) -> TokenKind {
-        self.tokens.get(self.pos).map_or(TokenKind::Eof, |token| token.kind)
+        self.tokens
+            .get(self.pos)
+            .map_or(TokenKind::Eof, |token| token.kind)
     }
 
     fn peek_at(&self, offset: usize) -> TokenKind {
@@ -64,14 +64,11 @@ impl<'a> PrattParser<'a> {
     }
 
     fn peek_token(&self) -> Token<'a> {
-        self.tokens
-            .get(self.pos)
-            .copied()
-            .unwrap_or(Token {
-                kind: TokenKind::Eof,
-                text: "",
-                span: Span::default(),
-            })
+        self.tokens.get(self.pos).copied().unwrap_or(Token {
+            kind: TokenKind::Eof,
+            text: "",
+            span: Span::default(),
+        })
     }
 
     fn advance(&mut self) -> Token<'a> {
@@ -114,7 +111,10 @@ impl<'a> PrattParser<'a> {
     }
 
     fn finish(&mut self, start: Span, kind: StatementKind) -> Result<StmtId> {
-        let end = self.tokens.get(self.pos.saturating_sub(1)).map_or(start, |token| token.span);
+        let end = self
+            .tokens
+            .get(self.pos.saturating_sub(1))
+            .map_or(start, |token| token.span);
         Ok(self.alloc(Statement {
             span: start.join(end),
             kind,
@@ -149,10 +149,12 @@ impl<'a> PrattParser<'a> {
             }
             TokenKind::Param => {
                 let token = self.advance();
-                let index = token.text[1..].parse::<usize>().map_err(|_| QueryError::Syntax {
-                    message: "invalid parameter index".to_owned(),
-                    span: token.span,
-                })?;
+                let index = token.text[1..]
+                    .parse::<usize>()
+                    .map_err(|_| QueryError::Syntax {
+                        message: "invalid parameter index".to_owned(),
+                        span: token.span,
+                    })?;
                 if index == 0 {
                     return Err(QueryError::Syntax {
                         message: "parameter indices start at 1 ($1)".to_owned(),
@@ -225,7 +227,8 @@ impl<'a> PrattParser<'a> {
                 self.advance();
                 self.eat_word("PREPARE");
                 if !self.eat(TokenKind::All) && !self.eat_word("ALL") {
-                    let _ = self.parse_name_token("expected prepared statement name after DEALLOCATE");
+                    let _ =
+                        self.parse_name_token("expected prepared statement name after DEALLOCATE");
                 }
                 self.finish(start, StatementKind::Deallocate)
             }
@@ -321,7 +324,10 @@ impl<'a> PrattParser<'a> {
             if self.check(TokenKind::RParen) {
                 break;
             }
-            if self.is_word("CONSTRAINT") || self.is_word("PRIMARY") || self.check(TokenKind::Unique) {
+            if self.is_word("CONSTRAINT")
+                || self.is_word("PRIMARY")
+                || self.check(TokenKind::Unique)
+            {
                 // Standard SQL table constraints emitted by ORMs:
                 // `PRIMARY KEY (id)`, `UNIQUE (hostname)`, optionally named.
                 if self.eat_word("CONSTRAINT") {
@@ -365,12 +371,11 @@ impl<'a> PrattParser<'a> {
                     self.advance();
                     type_name.push_str(" VARYING");
                 }
-                let field_type = field_type_from_name(&type_name).ok_or_else(|| {
-                    QueryError::Syntax {
+                let field_type =
+                    field_type_from_name(&type_name).ok_or_else(|| QueryError::Syntax {
                         message: format!("unknown field type '{type_name}'"),
                         span: self.peek_token().span,
-                    }
-                })?;
+                    })?;
                 let nullable = if self.eat(TokenKind::Not) {
                     self.expect_token(TokenKind::Null, "expected NULL after NOT")?;
                     false
@@ -447,10 +452,11 @@ impl<'a> PrattParser<'a> {
                 }
                 _ => return self.syntax("expected column type after ADD COLUMN"),
             };
-            let field_type = field_type_from_name(&type_name).ok_or_else(|| QueryError::Syntax {
-                message: format!("unknown field type '{type_name}'"),
-                span: self.peek_token().span,
-            })?;
+            let field_type =
+                field_type_from_name(&type_name).ok_or_else(|| QueryError::Syntax {
+                    message: format!("unknown field type '{type_name}'"),
+                    span: self.peek_token().span,
+                })?;
             let nullable = if self.eat(TokenKind::Not) {
                 self.expect_token(TokenKind::Null, "expected NULL after NOT")?;
                 false
@@ -463,7 +469,11 @@ impl<'a> PrattParser<'a> {
                 None
             };
             AlterAction::AddColumn {
-                field: FieldDef { name: field_name, field_type, nullable },
+                field: FieldDef {
+                    name: field_name,
+                    field_type,
+                    nullable,
+                },
                 if_not_exists,
                 default,
             }
@@ -513,7 +523,8 @@ impl<'a> PrattParser<'a> {
                 } else if self.eat(TokenKind::Committed) {
                     isolation = Some(IsolationLevel::ReadCommitted);
                 } else {
-                    return self.syntax("expected ONLY, WRITE, UNCOMMITTED or COMMITTED after READ");
+                    return self
+                        .syntax("expected ONLY, WRITE, UNCOMMITTED or COMMITTED after READ");
                 }
             } else if self.eat(TokenKind::Repeatable) {
                 self.expect_token(TokenKind::Read, "expected READ after REPEATABLE")?;
@@ -583,7 +594,13 @@ impl<'a> PrattParser<'a> {
         self.eat(TokenKind::Work);
         if is_begin {
             let (isolation, read_only) = self.parse_transaction_modes()?;
-            self.finish(start, StatementKind::Begin { isolation, read_only })
+            self.finish(
+                start,
+                StatementKind::Begin {
+                    isolation,
+                    read_only,
+                },
+            )
         } else {
             self.finish(start, kind)
         }
@@ -636,7 +653,10 @@ impl<'a> PrattParser<'a> {
             let option = self.advance().text.to_ascii_uppercase();
             match option.as_str() {
                 "METRIC" => {
-                    metric = Some(self.parse_ident("expected metric name")?.to_ascii_uppercase());
+                    metric = Some(
+                        self.parse_ident("expected metric name")?
+                            .to_ascii_uppercase(),
+                    );
                 }
                 "DIMS" => {
                     dims = Some(self.parse_u64("expected vector dimensions")? as u32);
@@ -839,7 +859,9 @@ impl<'a> PrattParser<'a> {
             // column value under its unqualified name.
             let arena = &self.arena;
             if let Some(projection) = projections.iter_mut().find(|item| match &item.expr {
-                Some(id) => matches!(arena.get(*id), Some(Expr::Field { path: other }) if *other == path),
+                Some(id) => {
+                    matches!(arena.get(*id), Some(Expr::Field { path: other }) if *other == path)
+                }
                 None => false,
             }) {
                 if projection.alias.is_none() {
@@ -897,7 +919,11 @@ impl<'a> PrattParser<'a> {
                 } else {
                     None
                 };
-                items.push(WindowOrder { expr, descending, nulls_first });
+                items.push(WindowOrder {
+                    expr,
+                    descending,
+                    nulls_first,
+                });
                 if !self.eat(TokenKind::Comma) {
                     break;
                 }
@@ -998,7 +1024,11 @@ impl<'a> PrattParser<'a> {
             self.expect_token(TokenKind::LParen, "expected '(' after CTE AS")?;
             let query = self.parse_statement()?;
             self.expect_token(TokenKind::RParen, "expected ')' after CTE query")?;
-            ctes.push(Cte { name, columns, query });
+            ctes.push(Cte {
+                name,
+                columns,
+                query,
+            });
             if !self.eat(TokenKind::Comma) {
                 break;
             }
@@ -1046,7 +1076,9 @@ impl<'a> PrattParser<'a> {
         } else if self.eat(TokenKind::Local) {
             scope = SetScope::Local;
         }
-        if (session_characteristics || scope == SetScope::Session) && self.eat(TokenKind::Transaction) {
+        if (session_characteristics || scope == SetScope::Session)
+            && self.eat(TokenKind::Transaction)
+        {
             let (isolation, read_only) = self.parse_transaction_modes()?;
             return self.finish(
                 start,
@@ -1077,7 +1109,10 @@ impl<'a> PrattParser<'a> {
         let mut projections = Vec::new();
         loop {
             if self.eat(TokenKind::Star) {
-                projections.push(Projection { expr: None, alias: None });
+                projections.push(Projection {
+                    expr: None,
+                    alias: None,
+                });
             } else {
                 let expr = self.parse_expr(1)?;
                 let alias = if self.eat(TokenKind::As) {
@@ -1085,7 +1120,10 @@ impl<'a> PrattParser<'a> {
                 } else {
                     None
                 };
-                projections.push(Projection { expr: Some(expr), alias });
+                projections.push(Projection {
+                    expr: Some(expr),
+                    alias,
+                });
             }
             if !self.eat(TokenKind::Comma) {
                 break;
@@ -1111,7 +1149,15 @@ impl<'a> PrattParser<'a> {
             let (order_by, limit, offset) = self.take_trailing(right)?;
             left = self.finish(
                 start,
-                StatementKind::SetOp { left, right, op, all, order_by, limit, offset },
+                StatementKind::SetOp {
+                    left,
+                    right,
+                    op,
+                    all,
+                    order_by,
+                    limit,
+                    offset,
+                },
             )?;
         }
         Ok(left)
@@ -1151,11 +1197,24 @@ impl<'a> PrattParser<'a> {
             .arena
             .get(id)
             .map(|statement| statement.kind.clone())
-            .ok_or_else(|| QueryError::Internal { message: "stale trailing statement".into() })?;
+            .ok_or_else(|| QueryError::Internal {
+                message: "stale trailing statement".into(),
+            })?;
         match kind {
-            StatementKind::Select { order_by, limit, offset, .. } => {
+            StatementKind::Select {
+                order_by,
+                limit,
+                offset,
+                ..
+            } => {
                 if let Some(slot) = self.arena.get_mut(id) {
-                    if let StatementKind::Select { order_by: o, limit: l, offset: off, .. } = &mut slot.kind {
+                    if let StatementKind::Select {
+                        order_by: o,
+                        limit: l,
+                        offset: off,
+                        ..
+                    } = &mut slot.kind
+                    {
                         *o = empty;
                         *l = None;
                         *off = None;
@@ -1163,10 +1222,22 @@ impl<'a> PrattParser<'a> {
                 }
                 Ok((order_by, limit, offset))
             }
-            StatementKind::SetOp { right: inner, order_by, limit, offset, .. } => {
+            StatementKind::SetOp {
+                right: inner,
+                order_by,
+                limit,
+                offset,
+                ..
+            } => {
                 let own = self.take_trailing(inner)?;
                 if let Some(slot) = self.arena.get_mut(id) {
-                    if let StatementKind::SetOp { order_by: o, limit: l, offset: off, .. } = &mut slot.kind {
+                    if let StatementKind::SetOp {
+                        order_by: o,
+                        limit: l,
+                        offset: off,
+                        ..
+                    } = &mut slot.kind
+                    {
                         *o = empty;
                         *l = None;
                         *off = None;
@@ -1198,7 +1269,10 @@ impl<'a> PrattParser<'a> {
                 } else {
                     None
                 };
-                projections.push(Projection { expr: Some(expr), alias });
+                projections.push(Projection {
+                    expr: Some(expr),
+                    alias,
+                });
             }
             if !self.eat(TokenKind::Comma) {
                 break;
@@ -1249,25 +1323,28 @@ impl<'a> PrattParser<'a> {
             } else {
                 break;
             };
-            let (table, subquery) = if self.check(TokenKind::LParen)
-                && self.peek_at(1) == TokenKind::Select
-            {
-                self.advance();
-                let inner_start = self.peek_token().span;
-                let query = self.parse_set_union(inner_start)?;
-                self.expect_token(TokenKind::RParen, "expected ')' after derived JOIN table")?;
-                self.eat(TokenKind::As);
-                let alias = self.parse_name_token("expected alias after derived JOIN table")?;
-                (alias, Some(query))
-            } else {
-                (self.parse_dotted_name("expected table after JOIN")?, None)
-            };
+            let (table, subquery) =
+                if self.check(TokenKind::LParen) && self.peek_at(1) == TokenKind::Select {
+                    self.advance();
+                    let inner_start = self.peek_token().span;
+                    let query = self.parse_set_union(inner_start)?;
+                    self.expect_token(TokenKind::RParen, "expected ')' after derived JOIN table")?;
+                    self.eat(TokenKind::As);
+                    let alias = self.parse_name_token("expected alias after derived JOIN table")?;
+                    (alias, Some(query))
+                } else {
+                    (self.parse_dotted_name("expected table after JOIN")?, None)
+                };
             let right_alias = self.parse_optional_alias();
             self.expect_token(TokenKind::On, "expected ON after JOIN")?;
             let on = self.parse_expr(1)?;
             joins.push(JoinClause {
                 kind,
-                right: TableRef { table, alias: right_alias, subquery },
+                right: TableRef {
+                    table,
+                    alias: right_alias,
+                    subquery,
+                },
                 on,
             });
         }
@@ -1299,15 +1376,14 @@ impl<'a> PrattParser<'a> {
             self.expect_token(TokenKind::By, "expected BY after ORDER")?;
             let mut terms = Vec::new();
             loop {
-                let field = if self.check(TokenKind::Number)
-                    && !self.peek_token().text.contains('.')
-                {
-                    let ordinal = self.advance().text.to_owned();
-                    ordinal
-                } else {
-                    let expr = self.parse_expr(1)?;
-                    self.key_alias(expr, &mut projections, "__order")
-                };
+                let field =
+                    if self.check(TokenKind::Number) && !self.peek_token().text.contains('.') {
+                        let ordinal = self.advance().text.to_owned();
+                        ordinal
+                    } else {
+                        let expr = self.parse_expr(1)?;
+                        self.key_alias(expr, &mut projections, "__order")
+                    };
                 let descending = if self.eat(TokenKind::Desc) {
                     true
                 } else {
@@ -1325,7 +1401,11 @@ impl<'a> PrattParser<'a> {
                 } else {
                     None
                 };
-                terms.push(OrderTerm { field, descending, nulls_first });
+                terms.push(OrderTerm {
+                    field,
+                    descending,
+                    nulls_first,
+                });
                 if !self.eat(TokenKind::Comma) {
                     break;
                 }
@@ -1462,10 +1542,13 @@ impl<'a> PrattParser<'a> {
     /// nested function/window arguments — is bounded by [`MAX_PARSE_DEPTH`].
     pub fn parse_expr(&mut self, min_prec: u8) -> Result<ExprId> {
         let span = self.peek_token().span;
-        self.depth = self.depth.checked_add(1).ok_or_else(|| QueryError::Syntax {
-            message: "expression nesting limit exceeded".to_owned(),
-            span,
-        })?;
+        self.depth = self
+            .depth
+            .checked_add(1)
+            .ok_or_else(|| QueryError::Syntax {
+                message: "expression nesting limit exceeded".to_owned(),
+                span,
+            })?;
         if self.depth > MAX_PARSE_DEPTH {
             self.depth -= 1;
             return Err(QueryError::Syntax {
@@ -1493,7 +1576,9 @@ impl<'a> PrattParser<'a> {
                 left = extended;
                 continue;
             }
-            let Some(op) = binary_op(self.peek()) else { break };
+            let Some(op) = binary_op(self.peek()) else {
+                break;
+            };
             let precedence = op.precedence();
             if precedence < min_prec {
                 break;
@@ -1557,8 +1642,7 @@ impl<'a> PrattParser<'a> {
             && matches!(
                 self.peek_at(1),
                 TokenKind::Between | TokenKind::In | TokenKind::Like | TokenKind::Ilike
-            )
-        {
+            ) {
             self.advance();
             true
         } else {
@@ -1569,12 +1653,19 @@ impl<'a> PrattParser<'a> {
                 self.advance();
                 let is_not = self.eat(TokenKind::Not);
                 if self.eat(TokenKind::Null) {
-                    ExtendedExpr::IsNull { value: left, negated: negated || is_not }
+                    ExtendedExpr::IsNull {
+                        value: left,
+                        negated: negated || is_not,
+                    }
                 } else if self.eat(TokenKind::True) || self.eat(TokenKind::False) {
                     // `expr IS TRUE/FALSE` is equality with a boolean literal.
                     let truth = self.tokens[self.pos - 1].kind == TokenKind::True;
                     let rhs = self.alloc(Expr::Bool(truth));
-                    let eq = self.alloc(Expr::Binary { op: BinaryOp::Eq, left, right: rhs });
+                    let eq = self.alloc(Expr::Binary {
+                        op: BinaryOp::Eq,
+                        left,
+                        right: rhs,
+                    });
                     if negated || is_not {
                         return Ok(Some(self.alloc(Expr::Unary {
                             op: UnaryOp::Not,
@@ -1591,7 +1682,12 @@ impl<'a> PrattParser<'a> {
                 let low = self.parse_expr(4)?;
                 self.expect_token(TokenKind::And, "expected AND between BETWEEN bounds")?;
                 let high = self.parse_expr(4)?;
-                ExtendedExpr::Between { value: left, low, high, negated }
+                ExtendedExpr::Between {
+                    value: left,
+                    low,
+                    high,
+                    negated,
+                }
             }
             TokenKind::In => {
                 self.advance();
@@ -1616,7 +1712,11 @@ impl<'a> PrattParser<'a> {
                         }
                     }
                     self.expect_token(TokenKind::RParen, "expected ')' after IN list")?;
-                    ExtendedExpr::InList { value: left, items: self.alloc_list(items), negated }
+                    ExtendedExpr::InList {
+                        value: left,
+                        items: self.alloc_list(items),
+                        negated,
+                    }
                 }
             }
             TokenKind::Like | TokenKind::Ilike => {
@@ -1628,7 +1728,13 @@ impl<'a> PrattParser<'a> {
                 } else {
                     None
                 };
-                ExtendedExpr::Like { value: left, pattern, escape, negated, insensitive }
+                ExtendedExpr::Like {
+                    value: left,
+                    pattern,
+                    escape,
+                    negated,
+                    insensitive,
+                }
             }
             _ => {
                 if negated {
@@ -1712,7 +1818,8 @@ impl<'a> PrattParser<'a> {
                 self.advance();
                 // `-9223372036854775808` has no positive i64 counterpart;
                 // recognise it as an atomic boundary literal.
-                if self.check(TokenKind::Number) && self.peek_token().text == "9223372036854775808" {
+                if self.check(TokenKind::Number) && self.peek_token().text == "9223372036854775808"
+                {
                     self.advance();
                     return Ok(self.alloc(Expr::Int(i64::MIN)));
                 }
@@ -1766,10 +1873,12 @@ impl<'a> PrattParser<'a> {
                 Ok(self.alloc(Expr::Str(value)))
             }
             TokenKind::Param => {
-                let index = token.text[1..].parse::<usize>().map_err(|_| QueryError::Syntax {
-                    message: "invalid parameter index".to_owned(),
-                    span: token.span,
-                })?;
+                let index = token.text[1..]
+                    .parse::<usize>()
+                    .map_err(|_| QueryError::Syntax {
+                        message: "invalid parameter index".to_owned(),
+                        span: token.span,
+                    })?;
                 if index == 0 {
                     return Err(QueryError::Syntax {
                         message: "parameter indices start at 1 ($1)".to_owned(),
@@ -1783,20 +1892,16 @@ impl<'a> PrattParser<'a> {
                 let text = token.text;
                 self.advance();
                 if text.contains('.') {
-                    let value = text
-                        .parse::<f64>()
-                        .map_err(|_| QueryError::Syntax {
-                            message: "invalid float literal".to_owned(),
-                            span: token.span,
-                        })?;
+                    let value = text.parse::<f64>().map_err(|_| QueryError::Syntax {
+                        message: "invalid float literal".to_owned(),
+                        span: token.span,
+                    })?;
                     Ok(self.alloc(Expr::Float(value)))
                 } else {
-                    let value = text
-                        .parse::<i64>()
-                        .map_err(|_| QueryError::Syntax {
-                            message: "integer literal out of range".to_owned(),
-                            span: token.span,
-                        })?;
+                    let value = text.parse::<i64>().map_err(|_| QueryError::Syntax {
+                        message: "integer literal out of range".to_owned(),
+                        span: token.span,
+                    })?;
                     Ok(self.alloc(Expr::Int(value)))
                 }
             }
@@ -1806,16 +1911,20 @@ impl<'a> PrattParser<'a> {
                 let width_token = self.peek_token();
                 let width = if self.check(TokenKind::StringLit) {
                     self.advance();
-                    let nanos = parse_interval(width_token.text).map_err(|error| QueryError::Syntax {
-                        message: error.to_string(),
-                        span: width_token.span,
-                    })?;
+                    let nanos =
+                        parse_interval(width_token.text).map_err(|error| QueryError::Syntax {
+                            message: error.to_string(),
+                            span: width_token.span,
+                        })?;
                     self.alloc(Expr::Int(nanos))
                 } else if self.check(TokenKind::Param) {
-                    let index = width_token.text[1..].parse::<usize>().map_err(|_| QueryError::Syntax {
-                        message: "invalid parameter index".to_owned(),
-                        span: width_token.span,
-                    })?;
+                    let index =
+                        width_token.text[1..]
+                            .parse::<usize>()
+                            .map_err(|_| QueryError::Syntax {
+                                message: "invalid parameter index".to_owned(),
+                                span: width_token.span,
+                            })?;
                     self.advance();
                     self.alloc(Expr::Param(index))
                 } else {
@@ -1849,7 +1958,11 @@ impl<'a> PrattParser<'a> {
                     frame,
                 }))
             }
-            TokenKind::Count | TokenKind::Sum | TokenKind::Avg | TokenKind::Min | TokenKind::Max => {
+            TokenKind::Count
+            | TokenKind::Sum
+            | TokenKind::Avg
+            | TokenKind::Min
+            | TokenKind::Max => {
                 let func = match token.kind {
                     TokenKind::Count => AggFunc::Count,
                     TokenKind::Sum => AggFunc::Sum,
@@ -1870,7 +1983,9 @@ impl<'a> PrattParser<'a> {
                     func
                 };
                 let arg = if self.eat(TokenKind::Star) {
-                    self.alloc(Expr::Field { path: vec!["*".to_owned()] })
+                    self.alloc(Expr::Field {
+                        path: vec!["*".to_owned()],
+                    })
                 } else {
                     self.parse_expr(1)?
                 };
@@ -1933,14 +2048,12 @@ impl<'a> PrattParser<'a> {
                 let mut values = Vec::new();
                 if !self.check(TokenKind::RBracket) {
                     loop {
-                        let number = self.expect_token(TokenKind::Number, "expected vector element")?;
-                        let value = number
-                            .text
-                            .parse::<f32>()
-                            .map_err(|_| QueryError::Syntax {
-                                message: "invalid vector element".to_owned(),
-                                span: number.span,
-                            })?;
+                        let number =
+                            self.expect_token(TokenKind::Number, "expected vector element")?;
+                        let value = number.text.parse::<f32>().map_err(|_| QueryError::Syntax {
+                            message: "invalid vector element".to_owned(),
+                            span: number.span,
+                        })?;
                         values.push(value);
                         if !self.eat(TokenKind::Comma) {
                             break;
@@ -1974,10 +2087,7 @@ impl<'a> PrattParser<'a> {
                 }
                 if self.eat(TokenKind::Colon) {
                     let key = self.parse_ident("expected record key after ':'")?;
-                    return Ok(self.alloc(Expr::RecordId {
-                        table: first,
-                        key,
-                    }));
+                    return Ok(self.alloc(Expr::RecordId { table: first, key }));
                 }
                 let mut path = vec![first];
                 while self.eat(TokenKind::Dot) {
@@ -2001,7 +2111,11 @@ impl<'a> PrattParser<'a> {
                     path.push(self.parse_ident("expected field after '.'")?);
                 }
                 if self.check(TokenKind::LParen) {
-                    let name = path.last().cloned().unwrap_or_default().to_ascii_uppercase();
+                    let name = path
+                        .last()
+                        .cloned()
+                        .unwrap_or_default()
+                        .to_ascii_uppercase();
                     if !is_scalar_func(&name) {
                         return self.syntax("unknown function");
                     }
@@ -2108,7 +2222,9 @@ fn field_type_from_name(name: &str) -> Option<FieldType> {
     Some(match name.to_ascii_uppercase().as_str() {
         "NULL" => FieldType::Null,
         "BOOL" | "BOOLEAN" => FieldType::Bool,
-        "INT" | "INT64" | "INTEGER" | "INT4" | "SERIAL" | "SERIAL4" | "BIGSERIAL" => FieldType::Int64,
+        "INT" | "INT64" | "INTEGER" | "INT4" | "SERIAL" | "SERIAL4" | "BIGSERIAL" => {
+            FieldType::Int64
+        }
         "FLOAT" | "FLOAT64" | "DOUBLE PRECISION" | "REAL" | "DOUBLE" => FieldType::Float64,
         "DECIMAL" => FieldType::Decimal,
         "STRING" | "TEXT" | "VARCHAR" | "CHARACTER VARYING" | "CHAR" => FieldType::String,
@@ -2127,26 +2243,49 @@ mod tests {
     #[test]
     fn pratt_precedence_is_correct() -> Result<()> {
         let mut arena = QueryArena::new();
-        let root = PrattParser::new(
-            "SELECT * FROM t WHERE a = 1 AND b > 2 OR c < 3",
-            &mut arena,
-        )?
-        .parse()?;
+        let root = PrattParser::new("SELECT * FROM t WHERE a = 1 AND b > 2 OR c < 3", &mut arena)?
+            .parse()?;
         let stmt = arena.get(root).ok_or("missing statement")?;
-        let StatementKind::Select { filter: Some(filter), .. } = &stmt.kind else {
+        let StatementKind::Select {
+            filter: Some(filter),
+            ..
+        } = &stmt.kind
+        else {
             return Err("expected SELECT with WHERE".into());
         };
         let or = arena.get(*filter).ok_or("missing OR")?;
-        let Expr::Binary { op: BinaryOp::Or, left, right } = or else {
+        let Expr::Binary {
+            op: BinaryOp::Or,
+            left,
+            right,
+        } = or
+        else {
             return Err("expected OR at root".into());
         };
         let and = arena.get(*left).ok_or("missing AND")?;
-        assert!(matches!(and, Expr::Binary { op: BinaryOp::And, .. }));
-        assert!(matches!(arena.get(*right), Some(Expr::Binary { op: BinaryOp::Lt, .. })));
+        assert!(matches!(
+            and,
+            Expr::Binary {
+                op: BinaryOp::And,
+                ..
+            }
+        ));
+        assert!(matches!(
+            arena.get(*right),
+            Some(Expr::Binary {
+                op: BinaryOp::Lt,
+                ..
+            })
+        ));
 
-        let root2 = PrattParser::new("SELECT * FROM t WHERE 2 + 3 * 4 = 14", &mut arena)?.parse()?;
+        let root2 =
+            PrattParser::new("SELECT * FROM t WHERE 2 + 3 * 4 = 14", &mut arena)?.parse()?;
         let stmt2 = arena.get(root2).ok_or("missing statement 2")?;
-        let StatementKind::Select { filter: Some(filter2), .. } = &stmt2.kind else {
+        let StatementKind::Select {
+            filter: Some(filter2),
+            ..
+        } = &stmt2.kind
+        else {
             return Err("expected second WHERE".into());
         };
         let eq = arena.get(*filter2).ok_or("missing equality")?;
@@ -2154,10 +2293,21 @@ mod tests {
             return Err("expected equality".into());
         };
         let add = arena.get(*left).ok_or("missing addition")?;
-        let Expr::Binary { op: BinaryOp::Add, right: mul, .. } = add else {
+        let Expr::Binary {
+            op: BinaryOp::Add,
+            right: mul,
+            ..
+        } = add
+        else {
             return Err("expected addition".into());
         };
-        assert!(matches!(arena.get(*mul), Some(Expr::Binary { op: BinaryOp::Mul, .. })));
+        assert!(matches!(
+            arena.get(*mul),
+            Some(Expr::Binary {
+                op: BinaryOp::Mul,
+                ..
+            })
+        ));
         Ok(())
     }
 

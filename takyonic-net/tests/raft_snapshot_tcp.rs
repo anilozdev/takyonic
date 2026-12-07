@@ -17,13 +17,17 @@ static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn temp(label: &str) -> PathBuf {
     let id = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("takyonic-raft-tcp-{label}-{}-{id}", std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "takyonic-raft-tcp-{label}-{}-{id}",
+        std::process::id()
+    ));
     let _ = std::fs::create_dir_all(&path);
     path
 }
 
 #[test]
-fn tcp_install_snapshot_converges_lagging_follower() -> std::result::Result<(), Box<dyn std::error::Error>> {
+fn tcp_install_snapshot_converges_lagging_follower(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let leader_dir = temp("leader");
     let follower_dir = temp("follower");
     let leader_db = Takyonic::open(&leader_dir)?;
@@ -42,9 +46,8 @@ fn tcp_install_snapshot_converges_lagging_follower() -> std::result::Result<(), 
     let mut server = TcpRaftTransport::bind("127.0.0.1:0".parse()?, HashMap::new())?;
     let address = server.local_addr()?;
     let client = TcpRaftTransport::new(HashMap::from([(2_u64, address)]));
-    let nodes: Arc<Mutex<HashMap<u64, Arc<Mutex<RaftNode>>>>> = Arc::new(Mutex::new(
-        HashMap::from([(2_u64, Arc::clone(&follower))]),
-    ));
+    let nodes: Arc<Mutex<HashMap<u64, Arc<Mutex<RaftNode>>>>> =
+        Arc::new(Mutex::new(HashMap::from([(2_u64, Arc::clone(&follower))])));
     server.start_server(Arc::clone(&nodes))?;
 
     // Deliver the snapshot as CRC32-verified, chunked frames over TCP.
@@ -72,7 +75,9 @@ fn tcp_install_snapshot_converges_lagging_follower() -> std::result::Result<(), 
     let deadline = Instant::now() + Duration::from_secs(6);
     loop {
         {
-            let mut guard = follower.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut guard = follower
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.apply_to(&mut machine)?;
             if guard.snapshot_last_index() == 5 {
                 break;

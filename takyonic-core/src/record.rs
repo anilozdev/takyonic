@@ -23,7 +23,7 @@ use std::str;
 
 use crate::error::{Result, TakyonicError};
 use crate::types::{
-    Decimal, FieldType, FieldValue, RecordIdRef, TableId, Timestamp, VectorRef, Value,
+    Decimal, FieldType, FieldValue, RecordIdRef, TableId, Timestamp, Value, VectorRef,
     TYPE_TAG_BOOL, TYPE_TAG_BYTES, TYPE_TAG_DECIMAL, TYPE_TAG_FLOAT64, TYPE_TAG_INT64,
     TYPE_TAG_NULL, TYPE_TAG_RECORD_ID, TYPE_TAG_STRING, TYPE_TAG_TIMESTAMP, TYPE_TAG_VECTOR,
 };
@@ -120,8 +120,7 @@ fn field_encoded_len(bytes: &[u8], field: usize, offset: usize) -> Result<usize>
             Ok(1 + LENGTH_PREFIX_SIZE + len)
         }
         FieldType::RecordId => {
-            let key_len =
-                u32_be_at(bytes, field, add(offset, 1 + LENGTH_PREFIX_SIZE)?)? as usize;
+            let key_len = u32_be_at(bytes, field, add(offset, 1 + LENGTH_PREFIX_SIZE)?)? as usize;
             let end = add(add(offset, RECORD_ID_PREFIX_SIZE)?, key_len)?;
             if end > bytes.len() {
                 return Err(TakyonicError::OffsetOutOfBounds {
@@ -191,10 +190,7 @@ impl<'a> RecordView<'a> {
             return Err(TakyonicError::UnsupportedFlags { flags });
         }
 
-        let reserved = u16::from_le_bytes([
-            bytes[RESERVED_OFFSET],
-            bytes[RESERVED_OFFSET + 1],
-        ]);
+        let reserved = u16::from_le_bytes([bytes[RESERVED_OFFSET], bytes[RESERVED_OFFSET + 1]]);
         if reserved != 0 {
             return Err(TakyonicError::NonZeroReserved { reserved });
         }
@@ -240,10 +236,7 @@ impl<'a> RecordView<'a> {
                     actual: record_len,
                 });
             }
-            return Ok(Self {
-                bytes,
-                field_count,
-            });
+            return Ok(Self { bytes, field_count });
         }
 
         let mut previous: Option<usize> = None;
@@ -287,13 +280,14 @@ impl<'a> RecordView<'a> {
             let encoded_len = field_encoded_len(bytes, field, offset)?;
             let unpadded_end = add(offset, encoded_len)?;
             let next = align_to_4(unpadded_end)?;
-            let padding = bytes.get(unpadded_end..next).ok_or(
-                TakyonicError::OffsetOutOfBounds {
-                    field,
-                    offset: unpadded_end,
-                    record_len,
-                },
-            )?;
+            let padding =
+                bytes
+                    .get(unpadded_end..next)
+                    .ok_or(TakyonicError::OffsetOutOfBounds {
+                        field,
+                        offset: unpadded_end,
+                        record_len,
+                    })?;
             if !padding.iter().all(|byte| *byte == 0) {
                 return Err(TakyonicError::NonCanonicalPadding {
                     field,
@@ -320,10 +314,7 @@ impl<'a> RecordView<'a> {
             });
         }
 
-        Ok(Self {
-            bytes,
-            field_count,
-        })
+        Ok(Self { bytes, field_count })
     }
 
     /// Returns the complete validated byte slice backing this view.
@@ -363,7 +354,9 @@ impl<'a> RecordView<'a> {
         let field_type = FieldType::from_tag(tag)?;
         match field_type {
             FieldType::Null => Ok(FieldValue::Null),
-            FieldType::Bool => Ok(FieldValue::Bool(u8_at(self.bytes, index, add(offset, 1)?)? != 0)),
+            FieldType::Bool => Ok(FieldValue::Bool(
+                u8_at(self.bytes, index, add(offset, 1)?)? != 0,
+            )),
             FieldType::Int64 => Ok(FieldValue::Int64(i64::from_le_bytes(read_array::<8>(
                 self.bytes,
                 add(offset, 1)?,
@@ -373,11 +366,8 @@ impl<'a> RecordView<'a> {
                 read_array::<8>(self.bytes, add(offset, 1)?, index)?,
             )))),
             FieldType::Decimal => {
-                let mantissa = i128::from_le_bytes(read_array::<16>(
-                    self.bytes,
-                    add(offset, 1)?,
-                    index,
-                )?);
+                let mantissa =
+                    i128::from_le_bytes(read_array::<16>(self.bytes, add(offset, 1)?, index)?);
                 let scale = u8_at(self.bytes, index, add(offset, DECIMAL_SCALE_OFFSET)?)?;
                 Ok(FieldValue::Decimal(Decimal::new(mantissa, scale)?))
             }
@@ -385,27 +375,30 @@ impl<'a> RecordView<'a> {
                 let len = u32_le_at(self.bytes, index, add(offset, 1)?)? as usize;
                 let start = add(offset, 1 + LENGTH_PREFIX_SIZE)?;
                 let end = add(start, len)?;
-                let raw = self.bytes.get(start..end).ok_or(
-                    TakyonicError::OffsetOutOfBounds {
+                let raw = self
+                    .bytes
+                    .get(start..end)
+                    .ok_or(TakyonicError::OffsetOutOfBounds {
                         field: index,
                         offset: start,
                         record_len: self.bytes.len(),
-                    },
-                )?;
-                let text = str::from_utf8(raw).map_err(|_| TakyonicError::InvalidUtf8 { field: index })?;
+                    })?;
+                let text =
+                    str::from_utf8(raw).map_err(|_| TakyonicError::InvalidUtf8 { field: index })?;
                 Ok(FieldValue::String(text))
             }
             FieldType::Bytes => {
                 let len = u32_le_at(self.bytes, index, add(offset, 1)?)? as usize;
                 let start = add(offset, 1 + LENGTH_PREFIX_SIZE)?;
                 let end = add(start, len)?;
-                let raw = self.bytes.get(start..end).ok_or(
-                    TakyonicError::OffsetOutOfBounds {
+                let raw = self
+                    .bytes
+                    .get(start..end)
+                    .ok_or(TakyonicError::OffsetOutOfBounds {
                         field: index,
                         offset: start,
                         record_len: self.bytes.len(),
-                    },
-                )?;
+                    })?;
                 Ok(FieldValue::Bytes(raw))
             }
             FieldType::Timestamp => Ok(FieldValue::Timestamp(Timestamp::from_nanos(
@@ -417,13 +410,14 @@ impl<'a> RecordView<'a> {
                     u32_be_at(self.bytes, index, add(offset, 1 + LENGTH_PREFIX_SIZE)?)? as usize;
                 let key_start = add(offset, RECORD_ID_PREFIX_SIZE)?;
                 let key_end = add(key_start, key_len)?;
-                let key = self.bytes.get(key_start..key_end).ok_or(
-                    TakyonicError::OffsetOutOfBounds {
-                        field: index,
-                        offset: key_start,
-                        record_len: self.bytes.len(),
-                    },
-                )?;
+                let key =
+                    self.bytes
+                        .get(key_start..key_end)
+                        .ok_or(TakyonicError::OffsetOutOfBounds {
+                            field: index,
+                            offset: key_start,
+                            record_len: self.bytes.len(),
+                        })?;
                 Ok(FieldValue::RecordId(RecordIdRef::new(
                     TableId::from_be_bytes(table_bytes),
                     key,
@@ -436,13 +430,14 @@ impl<'a> RecordView<'a> {
                     .ok_or(TakyonicError::Overflow)?;
                 let start = add(offset, 1 + LENGTH_PREFIX_SIZE)?;
                 let end = add(start, payload_len)?;
-                let raw = self.bytes.get(start..end).ok_or(
-                    TakyonicError::OffsetOutOfBounds {
+                let raw = self
+                    .bytes
+                    .get(start..end)
+                    .ok_or(TakyonicError::OffsetOutOfBounds {
                         field: index,
                         offset: start,
                         record_len: self.bytes.len(),
-                    },
-                )?;
+                    })?;
                 Ok(FieldValue::Vector(VectorRef::new(raw, count)))
             }
         }
@@ -588,7 +583,8 @@ impl RecordEncoder {
     pub fn push_float64(&mut self, value: f64) -> Result<&mut Self> {
         let start = self.begin_field()?;
         self.payload.push(TYPE_TAG_FLOAT64);
-        self.payload.extend_from_slice(&value.to_bits().to_le_bytes());
+        self.payload
+            .extend_from_slice(&value.to_bits().to_le_bytes());
         self.finish_field(start)?;
         Ok(self)
     }
@@ -597,7 +593,8 @@ impl RecordEncoder {
     pub fn push_decimal(&mut self, value: Decimal) -> Result<&mut Self> {
         let start = self.begin_field()?;
         self.payload.push(TYPE_TAG_DECIMAL);
-        self.payload.extend_from_slice(&value.mantissa().to_le_bytes());
+        self.payload
+            .extend_from_slice(&value.mantissa().to_le_bytes());
         self.payload.push(value.scale());
         self.finish_field(start)?;
         Ok(self)
@@ -629,17 +626,20 @@ impl RecordEncoder {
     pub fn push_timestamp(&mut self, value: Timestamp) -> Result<&mut Self> {
         let start = self.begin_field()?;
         self.payload.push(TYPE_TAG_TIMESTAMP);
-        self.payload.extend_from_slice(&value.as_nanos().to_le_bytes());
+        self.payload
+            .extend_from_slice(&value.as_nanos().to_le_bytes());
         self.finish_field(start)?;
         Ok(self)
     }
 
     /// Appends a borrowed direct record-link field.
     pub fn push_record_id(&mut self, value: &RecordIdRef<'_>) -> Result<&mut Self> {
-        let key_len = u32::try_from(value.key_bytes().len()).map_err(|_| TakyonicError::Overflow)?;
+        let key_len =
+            u32::try_from(value.key_bytes().len()).map_err(|_| TakyonicError::Overflow)?;
         let start = self.begin_field()?;
         self.payload.push(TYPE_TAG_RECORD_ID);
-        self.payload.extend_from_slice(&value.table_id().to_be_bytes());
+        self.payload
+            .extend_from_slice(&value.table_id().to_be_bytes());
         self.payload.extend_from_slice(&key_len.to_be_bytes());
         self.payload.extend_from_slice(value.key_bytes());
         self.finish_field(start)?;
@@ -796,7 +796,12 @@ mod tests {
         assert_eq!(
             view.get(9)?,
             FieldValue::Vector(VectorRef::new(
-                &[1.5_f32.to_le_bytes(), (-2.25_f32).to_le_bytes(), 3.0_f32.to_le_bytes()].concat(),
+                &[
+                    1.5_f32.to_le_bytes(),
+                    (-2.25_f32).to_le_bytes(),
+                    3.0_f32.to_le_bytes()
+                ]
+                .concat(),
                 3
             ))
         );
@@ -820,7 +825,10 @@ mod tests {
         assert!(view.iter().next().is_none());
         assert!(matches!(
             view.get(0),
-            Err(TakyonicError::FieldIndexOutOfBounds { index: 0, field_count: 0 })
+            Err(TakyonicError::FieldIndexOutOfBounds {
+                index: 0,
+                field_count: 0
+            })
         ));
         Ok(())
     }
@@ -916,7 +924,10 @@ mod tests {
         bad[12..16].copy_from_slice(&21_u32.to_le_bytes());
         assert!(matches!(
             RecordView::new(&bad),
-            Err(TakyonicError::MisalignedOffset { field: 0, offset: 21 })
+            Err(TakyonicError::MisalignedOffset {
+                field: 0,
+                offset: 21
+            })
         ));
 
         // Offset before the table.

@@ -5,7 +5,7 @@
 use std::error::Error;
 use std::fs;
 use std::io::{Read, Write};
-use std::net::{TcpStream, Shutdown};
+use std::net::{Shutdown, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -46,7 +46,9 @@ struct Message {
 
 impl Message {
     fn text(&self) -> String {
-        String::from_utf8_lossy(&self.body).trim_end_matches('\0').to_owned()
+        String::from_utf8_lossy(&self.body)
+            .trim_end_matches('\0')
+            .to_owned()
     }
 }
 
@@ -87,7 +89,10 @@ impl Client {
         }
         let mut body = vec![0_u8; len - 4];
         self.stream.read_exact(&mut body)?;
-        Ok(Message { tag: header[0], body })
+        Ok(Message {
+            tag: header[0],
+            body,
+        })
     }
 
     fn until(&mut self, tag: u8) -> Result<Vec<Message>, Box<dyn Error>> {
@@ -111,7 +116,12 @@ impl Client {
         self.until(b'Z')
     }
 
-    fn parse(&mut self, name: &str, sql: &str, oids: &[i32]) -> Result<Vec<Message>, Box<dyn Error>> {
+    fn parse(
+        &mut self,
+        name: &str,
+        sql: &str,
+        oids: &[i32],
+    ) -> Result<Vec<Message>, Box<dyn Error>> {
         let mut body = cstr(name);
         body.extend_from_slice(&cstr(sql));
         body.extend_from_slice(&(oids.len() as i16).to_be_bytes());
@@ -185,7 +195,9 @@ fn simple_query_compatibility() -> Result<(), Box<dyn Error>> {
 
     let messages = client.simple("SELECT version(), current_schema()")?;
     assert_eq!(messages.iter().filter(|m| m.tag == b'D').count(), 1);
-    assert!(messages.iter().any(|m| m.body.windows(20).any(|w| w == b"PostgreSQL 16.0 (Tak")));
+    assert!(messages
+        .iter()
+        .any(|m| m.body.windows(20).any(|w| w == b"PostgreSQL 16.0 (Tak")));
 
     let messages = client.simple("SET client_encoding = 'UTF8'")?;
     assert!(messages.iter().any(|m| m.tag == b'C' && m.text() == "SET"));
@@ -194,17 +206,25 @@ fn simple_query_compatibility() -> Result<(), Box<dyn Error>> {
     assert_eq!(messages.iter().filter(|m| m.tag == b'D').count(), 1);
     assert!(messages.iter().any(|m| m.tag == b'C' && m.text() == "SHOW"));
 
-    let messages = client.simple("INSERT INTO users (id, name, age) VALUES ('a', 'Alice', 30) RETURNING *")?;
+    let messages =
+        client.simple("INSERT INTO users (id, name, age) VALUES ('a', 'Alice', 30) RETURNING *")?;
     assert_eq!(messages.iter().filter(|m| m.tag == b'D').count(), 1);
-    assert!(messages.iter().any(|m| m.tag == b'C' && m.text() == "INSERT 0 1"));
+    assert!(messages
+        .iter()
+        .any(|m| m.tag == b'C' && m.text() == "INSERT 0 1"));
 
-    let messages = client.simple("UPDATE users SET age = 31 WHERE id = 'a' RETURNING id, age AS new_age")?;
+    let messages =
+        client.simple("UPDATE users SET age = 31 WHERE id = 'a' RETURNING id, age AS new_age")?;
     assert_eq!(messages.iter().filter(|m| m.tag == b'D').count(), 1);
-    assert!(messages.iter().any(|m| m.tag == b'C' && m.text() == "UPDATE 1"));
+    assert!(messages
+        .iter()
+        .any(|m| m.tag == b'C' && m.text() == "UPDATE 1"));
 
     let messages = client.simple("DELETE FROM users WHERE id = 'a' RETURNING id")?;
     assert_eq!(messages.iter().filter(|m| m.tag == b'D').count(), 1);
-    assert!(messages.iter().any(|m| m.tag == b'C' && m.text() == "DELETE 1"));
+    assert!(messages
+        .iter()
+        .any(|m| m.tag == b'C' && m.text() == "DELETE 1"));
 
     drop(client);
     server.shutdown();
@@ -234,7 +254,9 @@ fn simple_query_supports_semicolon_delimited_statements() -> Result<(), Box<dyn 
     assert_eq!(messages.iter().filter(|m| m.tag == b'D').count(), 3);
     assert_eq!(messages.iter().filter(|m| m.tag == b'C').count(), 3);
     assert_eq!(messages.iter().filter(|m| m.tag == b'Z').count(), 1);
-    assert!(messages.iter().any(|m| m.tag == b'D' && m.body.windows(3).any(|w| w == b"a;b")));
+    assert!(messages
+        .iter()
+        .any(|m| m.tag == b'D' && m.body.windows(3).any(|w| w == b"a;b")));
 
     drop(client);
     server.shutdown();
@@ -263,21 +285,32 @@ fn extended_query_returning() -> Result<(), Box<dyn Error>> {
     client.parse("ins", sql, &[])?;
     // RETURNING statements must be described as row-producing.
     let describe = client.describe_statement("ins")?;
-    assert!(describe.iter().any(|m| m.tag == b'T'), "expected RowDescription: {describe:?}");
+    assert!(
+        describe.iter().any(|m| m.tag == b'T'),
+        "expected RowDescription: {describe:?}"
+    );
     client.bind("p", "ins")?;
     let executed = client.execute("p")?;
     assert_eq!(executed.iter().filter(|m| m.tag == b'D').count(), 1);
-    assert!(executed.iter().any(|m| m.tag == b'C' && m.text() == "INSERT 0 1"));
+    assert!(executed
+        .iter()
+        .any(|m| m.tag == b'C' && m.text() == "INSERT 0 1"));
     client.sync()?;
 
     // A non-RETURNING DML statement is described as NoData and emits no rows.
-    client.parse("plain", "INSERT INTO users (id, name) VALUES ('p', 'Plain')", &[])?;
+    client.parse(
+        "plain",
+        "INSERT INTO users (id, name) VALUES ('p', 'Plain')",
+        &[],
+    )?;
     let describe = client.describe_statement("plain")?;
     assert!(describe.iter().any(|m| m.tag == b'n'));
     client.bind("p2", "plain")?;
     let executed = client.execute("p2")?;
     assert!(executed.iter().all(|m| m.tag != b'D'));
-    assert!(executed.iter().any(|m| m.tag == b'C' && m.text() == "INSERT 0 1"));
+    assert!(executed
+        .iter()
+        .any(|m| m.tag == b'C' && m.text() == "INSERT 0 1"));
     client.sync()?;
 
     drop(client);
@@ -307,7 +340,9 @@ fn explain_emits_query_plan_rows() -> Result<(), Box<dyn Error>> {
 
     let messages = client.simple("EXPLAIN SELECT * FROM users")?;
     assert!(
-        messages.iter().any(|m| m.tag == b'T' && m.body.windows(11).any(|w| w == b"QUERY PLAN\0")),
+        messages
+            .iter()
+            .any(|m| m.tag == b'T' && m.body.windows(11).any(|w| w == b"QUERY PLAN\0")),
         "expected RowDescription for QUERY PLAN: {messages:?}"
     );
     assert_eq!(messages.iter().filter(|m| m.tag == b'D').count(), 1);
@@ -340,10 +375,15 @@ fn orm_session_commands_and_typed_oids() -> Result<(), Box<dyn Error>> {
          DEALLOCATE ALL; SHOW transaction isolation level;",
     )?;
     assert_eq!(messages.iter().filter(|m| m.tag == b'Z').count(), 1);
-    assert!(messages.iter().any(|m| m.tag == b'D' && m.text().contains("repeatable read")));
+    assert!(messages
+        .iter()
+        .any(|m| m.tag == b'D' && m.text().contains("repeatable read")));
 
     let typed = client.simple("SELECT 7::INTEGER AS n")?;
-    let description = typed.iter().find(|m| m.tag == b'T').ok_or("missing RowDescription")?;
+    let description = typed
+        .iter()
+        .find(|m| m.tag == b'T')
+        .ok_or("missing RowDescription")?;
     // [count i16][name\0][table oid i32][attr i16][type oid i32]
     let name_end = description.body[2..]
         .iter()
@@ -390,7 +430,10 @@ fn startup_answers_ssl_and_gssenc_probes_with_n() -> Result<(), Box<dyn Error>> 
         stream.flush()?;
         let mut reply = [0_u8; 1];
         stream.read_exact(&mut reply)?;
-        assert_eq!(reply[0], b'N', "encryption probe {code} must be declined with N");
+        assert_eq!(
+            reply[0], b'N',
+            "encryption probe {code} must be declined with N"
+        );
     }
 
     let mut startup = Vec::new();
@@ -404,7 +447,10 @@ fn startup_answers_ssl_and_gssenc_probes_with_n() -> Result<(), Box<dyn Error>> 
     let mut client = Client { stream };
     let ready = client.until(b'Z')?;
     assert_eq!(ready.last().map(|m| m.tag), Some(b'Z'));
-    assert!(ready.iter().any(|m| m.tag == b'R'), "expected AuthenticationOk");
+    assert!(
+        ready.iter().any(|m| m.tag == b'R'),
+        "expected AuthenticationOk"
+    );
 
     drop(client);
     server.shutdown();

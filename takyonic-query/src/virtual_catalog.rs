@@ -81,8 +81,12 @@ impl VirtualRelation {
             "pg_constraint" | "constraint" => Some(Self::PgConstraint),
             "pg_tablespace" | "tablespace" => Some(Self::PgTablespace),
             "pg_inherits" | "inherits" => Some(Self::PgInherits),
-            "tables" if lowered.starts_with("information_schema.") => Some(Self::InformationSchemaTables),
-            "columns" if lowered.starts_with("information_schema.") => Some(Self::InformationSchemaColumns),
+            "tables" if lowered.starts_with("information_schema.") => {
+                Some(Self::InformationSchemaTables)
+            }
+            "columns" if lowered.starts_with("information_schema.") => {
+                Some(Self::InformationSchemaColumns)
+            }
             _ => None,
         }
     }
@@ -93,42 +97,97 @@ impl VirtualRelation {
         let names: &[&str] = match self {
             Self::PgNamespace => &["oid", "nspname", "nspowner"],
             Self::PgType => &[
-                "oid", "typname", "typnamespace", "typlen", "typtype", "typcategory",
-                "typbasetype", "typelem", "typcollation",
+                "oid",
+                "typname",
+                "typnamespace",
+                "typlen",
+                "typtype",
+                "typcategory",
+                "typbasetype",
+                "typelem",
+                "typcollation",
             ],
             Self::PgClass => &[
-                "oid", "relname", "relnamespace", "relkind", "reltuples", "relnatts",
-                "relhasindex", "relpersistence",
+                "oid",
+                "relname",
+                "relnamespace",
+                "relkind",
+                "reltuples",
+                "relnatts",
+                "relhasindex",
+                "relpersistence",
             ],
             Self::PgAttribute => &[
-                "attrelid", "attname", "atttypid", "attlen", "attnum", "attnotnull",
-                "atthasdef", "attisdropped", "atttypmod", "attgenerated", "attidentity",
+                "attrelid",
+                "attname",
+                "atttypid",
+                "attlen",
+                "attnum",
+                "attnotnull",
+                "atthasdef",
+                "attisdropped",
+                "atttypmod",
+                "attgenerated",
+                "attidentity",
                 "attcollation",
             ],
             Self::PgIndex => &[
-                "indexrelid", "indrelid", "indnatts", "indisunique", "indisprimary", "indkey",
-                "indisvalid", "indnkeyatts", "indnullsnotdistinct", "indoption", "indpred",
-                "indexprs", "indisclustered", "indclass",
+                "indexrelid",
+                "indrelid",
+                "indnatts",
+                "indisunique",
+                "indisprimary",
+                "indkey",
+                "indisvalid",
+                "indnkeyatts",
+                "indnullsnotdistinct",
+                "indoption",
+                "indpred",
+                "indexprs",
+                "indisclustered",
+                "indclass",
             ],
             Self::PgAttrdef => &["adbin", "adrelid", "adnum"],
             Self::PgDescription => &["objoid", "objsubid", "description"],
             Self::PgSequence => &[
-                "seqrelid", "seqstart", "seqincrement", "seqmin", "seqmax", "seqcache",
+                "seqrelid",
+                "seqstart",
+                "seqincrement",
+                "seqmin",
+                "seqmax",
+                "seqcache",
                 "seqcycle",
             ],
             Self::PgCollation => &["oid", "collname", "collnamespace"],
             Self::PgAm => &["oid", "amname"],
             Self::PgOpclass => &["oid", "opcname"],
             Self::PgConstraint => &[
-                "oid", "conname", "connamespace", "contype", "condeferrable", "condeferred",
-                "conrelid", "confrelid", "conkey", "confkey", "conparentid", "convalidated",
+                "oid",
+                "conname",
+                "connamespace",
+                "contype",
+                "condeferrable",
+                "condeferred",
+                "conrelid",
+                "confrelid",
+                "conkey",
+                "confkey",
+                "conparentid",
+                "convalidated",
             ],
             Self::PgTablespace => &["oid", "spcname"],
             Self::PgInherits => &["inhrelid", "inhparent", "inhseqno"],
-            Self::InformationSchemaTables => &["table_catalog", "table_schema", "table_name", "table_type"],
+            Self::InformationSchemaTables => {
+                &["table_catalog", "table_schema", "table_name", "table_type"]
+            }
             Self::InformationSchemaColumns => &[
-                "table_catalog", "table_schema", "table_name", "column_name",
-                "ordinal_position", "data_type", "is_nullable",
+                "table_catalog",
+                "table_schema",
+                "table_name",
+                "column_name",
+                "ordinal_position",
+                "data_type",
+                "is_nullable",
             ],
         };
         names.iter().map(|name| (*name).to_owned()).collect()
@@ -215,7 +274,7 @@ impl VirtualRelation {
                     b(!field.nullable),
                     b(false),
                     b(false),
-                    v(-1), // atttypmod
+                    v(-1),       // atttypmod
                     Value::Null, // attgenerated
                     Value::Null, // attidentity
                     Value::Null, // attcollation
@@ -246,8 +305,8 @@ impl VirtualRelation {
                 // reflection can recover the PK constraint.
                 b(index.name.starts_with("pk_")),
                 s(&keys),
-                b(true), // indisvalid
-                v(0), // indnkeyatts (implicit indexes expose no reflected columns)
+                b(true),                                      // indisvalid
+                v(0),     // indnkeyatts (implicit indexes expose no reflected columns)
                 b(false), // indnullsnotdistinct
                 s(&vec!["0"; index.columns.len()].join(" ")), // indoption
                 Value::Null, // indpred

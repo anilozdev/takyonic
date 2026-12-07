@@ -42,8 +42,12 @@ fn orm_ddl_constraints_and_integer_key_upsert() -> BoxResult<()> {
     )?;
 
     let indexes = db.catalog().list_indexes(Some("nodes"))?;
-    assert!(indexes.iter().any(|index| index.name.starts_with("pk_nodes")));
-    assert!(indexes.iter().any(|index| index.name.starts_with("uq_nodes")));
+    assert!(indexes
+        .iter()
+        .any(|index| index.name.starts_with("pk_nodes")));
+    assert!(indexes
+        .iter()
+        .any(|index| index.name.starts_with("uq_nodes")));
 
     db.execute_with_params(
         "INSERT INTO nodes (id, hostname, region, active) VALUES ($1, $2, $3, $4)",

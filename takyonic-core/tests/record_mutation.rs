@@ -6,7 +6,7 @@
 use std::error::Error;
 
 use takyonic_core::{
-    Decimal, Mutator, MutationOp, RecordEncoder, RecordId, RecordView, TableId, Timestamp, Value,
+    Decimal, MutationOp, Mutator, RecordEncoder, RecordId, RecordView, TableId, Timestamp, Value,
 };
 
 fn seed() -> Result<Vec<u8>, Box<dyn Error>> {

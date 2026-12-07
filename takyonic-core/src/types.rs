@@ -188,13 +188,17 @@ impl Timestamp {
 
     /// Creates a timestamp from milliseconds since the Unix epoch.
     pub fn from_millis(millis: i64) -> Result<Self> {
-        let nanos = millis.checked_mul(1_000_000).ok_or(TakyonicError::Overflow)?;
+        let nanos = millis
+            .checked_mul(1_000_000)
+            .ok_or(TakyonicError::Overflow)?;
         Ok(Self(nanos))
     }
 
     /// Creates a timestamp from whole seconds since the Unix epoch.
     pub fn from_secs(secs: i64) -> Result<Self> {
-        let nanos = secs.checked_mul(1_000_000_000).ok_or(TakyonicError::Overflow)?;
+        let nanos = secs
+            .checked_mul(1_000_000_000)
+            .ok_or(TakyonicError::Overflow)?;
         Ok(Self(nanos))
     }
 
@@ -719,7 +723,10 @@ mod tests {
         let ts = Timestamp::from_millis(1_700_000_000_123)?;
         assert_eq!(ts.as_nanos(), 1_700_000_000_123_000_000);
         assert_eq!(ts.as_millis(), 1_700_000_000_123);
-        assert_eq!(Timestamp::from_secs(1_700_000_000)?.as_secs(), 1_700_000_000);
+        assert_eq!(
+            Timestamp::from_secs(1_700_000_000)?.as_secs(),
+            1_700_000_000
+        );
         assert!(Timestamp::from_millis(i64::MAX).is_err());
         Ok(())
     }

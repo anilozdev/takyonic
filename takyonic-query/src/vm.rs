@@ -175,7 +175,11 @@ impl Vm {
             let op = self.program.code[pc].clone();
             match op {
                 Op::Halt => break,
-                Op::OpenTable { table_id, scan, defaults } => {
+                Op::OpenTable {
+                    table_id,
+                    scan,
+                    defaults,
+                } => {
                     self.defaults = defaults;
                     self.open_table(tx, table_id, &scan)?;
                     pc += 1;
@@ -252,7 +256,14 @@ impl Vm {
                     self.regs[out as usize] = RegValue::from_value(&result);
                     pc += 1;
                 }
-                Op::EvalSubquery { program, kind, value, row_reg, outer_alias, out } => {
+                Op::EvalSubquery {
+                    program,
+                    kind,
+                    value,
+                    row_reg,
+                    outer_alias,
+                    out,
+                } => {
                     let outer = self.reg_row(row_reg)?.clone();
                     let value = value.map(|register| self.regs[register as usize].to_value());
                     let mut nested = Vm::new(*program).with_outer(outer);
@@ -265,7 +276,12 @@ impl Vm {
                     self.regs[out as usize] = RegValue::from_value(&result);
                     pc += 1;
                 }
-                Op::SetOp { left, right, op, all } => {
+                Op::SetOp {
+                    left,
+                    right,
+                    op,
+                    all,
+                } => {
                     let mut left_vm = Vm::new(*left);
                     let mut right_vm = Vm::new(*right);
                     if let Some(runtime) = self.runtime.clone() {
@@ -307,9 +323,9 @@ impl Vm {
                         .map(|register| nanos_value(&self.regs[register as usize]))
                         .unwrap_or(Some(0));
                     self.regs[out as usize] = match (ts, origin, width > 0) {
-                        (Some(ts), Some(origin), true) => RegValue::Value(Value::Timestamp(Timestamp::from_nanos(
-                            origin + floor_div(ts - origin, width) * width,
-                        ))),
+                        (Some(ts), Some(origin), true) => RegValue::Value(Value::Timestamp(
+                            Timestamp::from_nanos(origin + floor_div(ts - origin, width) * width),
+                        )),
                         _ => RegValue::Null,
                     };
                     pc += 1;
@@ -320,7 +336,12 @@ impl Vm {
                     }
                     pc += 1;
                 }
-                Op::VectorBatchScan { table_id, scan, columns, filter } => {
+                Op::VectorBatchScan {
+                    table_id,
+                    scan,
+                    columns,
+                    filter,
+                } => {
                     // The scan plan already embeds the encoded key bounds; the
                     // id is retained for telemetry parity with `OpenTable`.
                     let _ = table_id;
@@ -458,19 +479,21 @@ impl Vm {
                     });
                     pc += 1;
                 }
-                Op::Aggregate { group_by, aggregates } => {
+                Op::Aggregate {
+                    group_by,
+                    aggregates,
+                } => {
                     self.output = aggregate(&self.output, &group_by, &aggregates)?;
                     pc += 1;
                 }
                 Op::FilterOutput { expr } => {
                     let mut kept = Vec::with_capacity(self.output.len());
                     for row in &self.output {
-                        let value = crate::planner::eval_row_expr(
-                            &expr,
-                            &row.columns,
-                            &row.values,
-                        )?;
-                        if matches!(value, Value::Bool(true)) || (value != Value::Null && truthy_value(&value)) {
+                        let value =
+                            crate::planner::eval_row_expr(&expr, &row.columns, &row.values)?;
+                        if matches!(value, Value::Bool(true))
+                            || (value != Value::Null && truthy_value(&value))
+                        {
                             kept.push(row.clone());
                         }
                     }
@@ -494,7 +517,11 @@ impl Vm {
                     }
                     pc += 1;
                 }
-                Op::Sort { column, descending, nulls_first } => {
+                Op::Sort {
+                    column,
+                    descending,
+                    nulls_first,
+                } => {
                     self.output.sort_by(|left, right| {
                         let left = column_value(left, &column);
                         let right = column_value(right, &column);
@@ -567,7 +594,8 @@ impl Vm {
                     let mut values = old_values.clone();
                     for (name, register) in fields {
                         let value = self.regs[register as usize].to_value();
-                        if let Some(existing) = values.iter_mut().find(|(field, _)| field == &name) {
+                        if let Some(existing) = values.iter_mut().find(|(field, _)| field == &name)
+                        {
                             existing.1 = value;
                         } else {
                             values.push((name.clone(), value));
@@ -725,10 +753,21 @@ impl Vm {
         }
         let mut rows = Vec::new();
         match scan {
-            ScanPlan::Join { left, right, kind, on, left_alias, right_alias, .. } => {
+            ScanPlan::Join {
+                left,
+                right,
+                kind,
+                on,
+                left_alias,
+                right_alias,
+                ..
+            } => {
                 rows = self.collect_join(tx, left, right, *kind, on, left_alias, right_alias)?;
             }
-            ScanPlan::VirtualRows { columns, rows: values } => {
+            ScanPlan::VirtualRows {
+                columns,
+                rows: values,
+            } => {
                 for row in values {
                     rows.push(RowSlot {
                         key: Vec::new(),
@@ -738,7 +777,11 @@ impl Vm {
                     });
                 }
             }
-            ScanPlan::Subquery { plan, alias, columns } => {
+            ScanPlan::Subquery {
+                plan,
+                alias,
+                columns,
+            } => {
                 let program = Compiler::compile(plan)?;
                 let mut nested = Vm::new(program);
                 if let Some(outer) = self.outer.as_deref() {
@@ -757,30 +800,36 @@ impl Vm {
                     rows.push(RowSlot {
                         key: Vec::new(),
                         bytes: Vec::new(),
-                        columns: names
-                            .iter()
-                            .map(|name| format!("{alias}.{name}"))
-                            .collect(),
+                        columns: names.iter().map(|name| format!("{alias}.{name}")).collect(),
                         values: row.values,
                     });
                 }
             }
             ScanPlan::PointGet { key } => {
                 if let Some(bytes) = tx.get(key)? {
-                    rows.push(self.with_defaults(materialize_row(RowSlot::from_entry(key.clone(), bytes))?));
+                    rows.push(
+                        self.with_defaults(materialize_row(RowSlot::from_entry(
+                            key.clone(),
+                            bytes,
+                        ))?),
+                    );
                 }
             }
             ScanPlan::FullTableScan { prefix } | ScanPlan::PrefixScan { prefix } => {
                 for entry in tx.prefix_scan(prefix, usize::MAX)? {
                     if let Some(bytes) = entry.value {
-                        rows.push(self.with_defaults(materialize_row(RowSlot::from_entry(entry.key, bytes))?));
+                        rows.push(self.with_defaults(materialize_row(RowSlot::from_entry(
+                            entry.key, bytes,
+                        ))?));
                     }
                 }
             }
             ScanPlan::BoundedRangeScan { start, end } => {
                 for entry in tx.range_scan(start, end, usize::MAX)? {
                     if let Some(bytes) = entry.value {
-                        rows.push(self.with_defaults(materialize_row(RowSlot::from_entry(entry.key, bytes))?));
+                        rows.push(self.with_defaults(materialize_row(RowSlot::from_entry(
+                            entry.key, bytes,
+                        ))?));
                     }
                 }
             }
@@ -797,11 +846,25 @@ impl Vm {
         Ok(rows)
     }
 
-    fn open_table(&mut self, tx: &mut Transaction, _table_id: u32, scan: &crate::planner::ScanPlan) -> Result<()> {
+    fn open_table(
+        &mut self,
+        tx: &mut Transaction,
+        _table_id: u32,
+        scan: &crate::planner::ScanPlan,
+    ) -> Result<()> {
         use crate::planner::ScanPlan;
         self.scan.clear();
         self.scan_pos = 0;
-        if let ScanPlan::Join { left, right, kind, on, left_alias, right_alias, .. } = scan {
+        if let ScanPlan::Join {
+            left,
+            right,
+            kind,
+            on,
+            left_alias,
+            right_alias,
+            ..
+        } = scan
+        {
             self.scan = self.collect_join(tx, left, right, *kind, on, left_alias, right_alias)?;
             return Ok(());
         }
@@ -845,8 +908,15 @@ impl Vm {
             // outer row; every other qualifier resolves against the inner row.
             if !self.outer_alias.is_empty() && self.outer_alias == path[0] {
                 if let Some(outer) = self.outer.as_deref() {
-                    let position = outer.columns.iter().position(|name| name == &joined)
-                        .or_else(|| crate::planner::resolve_column(&outer.columns, &path[1]).ok().flatten());
+                    let position = outer
+                        .columns
+                        .iter()
+                        .position(|name| name == &joined)
+                        .or_else(|| {
+                            crate::planner::resolve_column(&outer.columns, &path[1])
+                                .ok()
+                                .flatten()
+                        });
                     if let Some(position) = position {
                         return Ok(outer.values.get(position).cloned().unwrap_or(Value::Null));
                     }
@@ -857,7 +927,10 @@ impl Vm {
                 if let Some(Value::RecordId(id)) = current.values.get(position) {
                     let key = RecordId::new(id.table_id(), id.key_bytes()).encode_key()?;
                     if let Some(bytes) = tx.get(&key)? {
-                        return Ok(RowView::new(&bytes)?.get(&path[1])?.map(|field| field.to_owned()).unwrap_or(Value::Null));
+                        return Ok(RowView::new(&bytes)?
+                            .get(&path[1])?
+                            .map(|field| field.to_owned())
+                            .unwrap_or(Value::Null));
                     }
                     return Ok(Value::Null);
                 }
@@ -942,10 +1015,9 @@ pub fn eval_binary(op: BinaryOp, left: &Value, right: &Value) -> Result<Value> {
                     }),
                 }
             };
-            Ok(Value::Float64(DistanceMetric::L2.distance(
-                &vector(left)?,
-                &vector(right)?,
-            )?))
+            Ok(Value::Float64(
+                DistanceMetric::L2.distance(&vector(left)?, &vector(right)?)?,
+            ))
         }
         BinaryOp::Eq | BinaryOp::Ne => {
             if left.is_null() || right.is_null() {
@@ -993,11 +1065,9 @@ pub fn eval_binary(op: BinaryOp, left: &Value, right: &Value) -> Result<Value> {
                         }
                         _ => None,
                     };
-                    value
-                        .map(Value::Int64)
-                        .ok_or_else(|| QueryError::Semantic {
-                            message: "integer arithmetic overflow".to_owned(),
-                        })
+                    value.map(Value::Int64).ok_or_else(|| QueryError::Semantic {
+                        message: "integer arithmetic overflow".to_owned(),
+                    })
                 }
                 _ => {
                     let left = numeric(left)?;
@@ -1015,7 +1085,11 @@ pub fn eval_binary(op: BinaryOp, left: &Value, right: &Value) -> Result<Value> {
                             left / right
                         }
                         BinaryOp::Mod => left % right,
-                        _ => return Err(QueryError::Internal { message: "bad operator".into() }),
+                        _ => {
+                            return Err(QueryError::Internal {
+                                message: "bad operator".into(),
+                            })
+                        }
                     };
                     Ok(Value::Float64(value))
                 }
@@ -1087,7 +1161,11 @@ fn apply_set_op(op: SetOpKind, all: bool, left: Vec<RowSlot>, right: Vec<RowSlot
                 out.push(row);
             }
             for row in right {
-                if all || !out.iter().any(|existing: &RowSlot| sql_row_equal(existing, &row)) {
+                if all
+                    || !out
+                        .iter()
+                        .any(|existing: &RowSlot| sql_row_equal(existing, &row))
+                {
                     out.push(row);
                 }
             }
@@ -1136,11 +1214,7 @@ fn apply_set_op(op: SetOpKind, all: bool, left: Vec<RowSlot>, right: Vec<RowSlot
     out
 }
 
-fn evaluate_subquery(
-    kind: SubqueryKind,
-    value: Option<Value>,
-    rows: &[RowSlot],
-) -> Result<Value> {
+fn evaluate_subquery(kind: SubqueryKind, value: Option<Value>, rows: &[RowSlot]) -> Result<Value> {
     match kind {
         SubqueryKind::Scalar => match rows.len() {
             0 => Ok(Value::Null),
@@ -1274,7 +1348,10 @@ fn aggregate(
     aggregates: &[(AggFunc, String, String)],
 ) -> Result<Vec<RowSlot>> {
     if rows.is_empty() && group_by.is_empty() {
-        let columns = aggregates.iter().map(|(_, _, alias)| alias.clone()).collect();
+        let columns = aggregates
+            .iter()
+            .map(|(_, _, alias)| alias.clone())
+            .collect();
         let values = aggregates
             .iter()
             .map(|(func, _, _)| match func {
@@ -1294,7 +1371,10 @@ fn aggregate(
     let mut groups: Vec<(Vec<Value>, Vec<Vec<Value>>)> = Vec::new();
     let mut positions: HashMap<String, usize> = HashMap::new();
     for row in rows {
-        let keys: Vec<Value> = group_by.iter().map(|name| column_value(row, name)).collect();
+        let keys: Vec<Value> = group_by
+            .iter()
+            .map(|name| column_value(row, name))
+            .collect();
         let signature = format!("{keys:?}");
         let index = match positions.get(&signature) {
             Some(index) => *index,
@@ -1343,7 +1423,9 @@ fn aggregate(
 
 fn compute_aggregate(func: AggFunc, values: &[Value]) -> Value {
     match func {
-        AggFunc::Count => Value::Int64(values.iter().filter(|value| !value.is_null()).count() as i64),
+        AggFunc::Count => {
+            Value::Int64(values.iter().filter(|value| !value.is_null()).count() as i64)
+        }
         AggFunc::ArrayAgg => Value::String(
             values
                 .iter()
@@ -1356,7 +1438,10 @@ fn compute_aggregate(func: AggFunc, values: &[Value]) -> Value {
                 .join(" "),
         ),
         AggFunc::Sum | AggFunc::Avg => {
-            let numbers: Vec<f64> = values.iter().filter_map(|value| numeric(value).ok()).collect();
+            let numbers: Vec<f64> = values
+                .iter()
+                .filter_map(|value| numeric(value).ok())
+                .collect();
             if numbers.is_empty() {
                 Value::Null
             } else {
@@ -1457,9 +1542,9 @@ pub fn value_cmp(left: &Value, right: &Value) -> Ordering {
         (Value::Int64(left), Value::Float64(right)) => {
             (*left as f64).partial_cmp(right).unwrap_or(Ordering::Equal)
         }
-        (Value::Float64(left), Value::Int64(right)) => {
-            left.partial_cmp(&(*right as f64)).unwrap_or(Ordering::Equal)
-        }
+        (Value::Float64(left), Value::Int64(right)) => left
+            .partial_cmp(&(*right as f64))
+            .unwrap_or(Ordering::Equal),
         (Value::Bool(left), Value::Bool(right)) => left.cmp(right),
         (Value::Timestamp(left), Value::Timestamp(right)) => left.as_nanos().cmp(&right.as_nanos()),
         (Value::Decimal(left), Value::Decimal(right)) => left
@@ -1525,7 +1610,17 @@ fn evaluate_window(rows: &mut [RowSlot], spec: &WindowSpec) {
             groups[0].push(index);
             continue;
         }
-        let key = format!("{:?}", order_values(row, &spec.partition_by.iter().map(|name| (name.clone(), false, None)).collect::<Vec<_>>()));
+        let key = format!(
+            "{:?}",
+            order_values(
+                row,
+                &spec
+                    .partition_by
+                    .iter()
+                    .map(|name| (name.clone(), false, None))
+                    .collect::<Vec<_>>()
+            )
+        );
         let group = *keys.entry(key).or_insert_with(|| {
             groups.push(Vec::new());
             groups.len() - 1
@@ -1553,7 +1648,11 @@ fn evaluate_window(rows: &mut [RowSlot], spec: &WindowSpec) {
                         }
                     } else {
                         let comparison = value_cmp(left_value, right_value);
-                        if *descending { comparison.reverse() } else { comparison }
+                        if *descending {
+                            comparison.reverse()
+                        } else {
+                            comparison
+                        }
                     };
                     if comparison != Ordering::Equal {
                         ordering = comparison;
@@ -1573,7 +1672,11 @@ fn evaluate_window(rows: &mut [RowSlot], spec: &WindowSpec) {
                     let mut end = position;
                     for later in position + 1..group.len() {
                         let candidate = order_values(&rows[group[later]], &spec.order_by);
-                        if current.iter().zip(&candidate).any(|(left, right)| value_cmp(left, right) != Ordering::Equal) {
+                        if current
+                            .iter()
+                            .zip(&candidate)
+                            .any(|(left, right)| value_cmp(left, right) != Ordering::Equal)
+                        {
                             break;
                         }
                         end = later;
@@ -1586,7 +1689,11 @@ fn evaluate_window(rows: &mut [RowSlot], spec: &WindowSpec) {
         match spec.func {
             crate::ast::WindowFunc::RowNumber => {
                 for (position, index) in group.iter().enumerate() {
-                    set_column(&mut rows[*index], &spec.alias, Value::Int64(position as i64 + 1));
+                    set_column(
+                        &mut rows[*index],
+                        &spec.alias,
+                        Value::Int64(position as i64 + 1),
+                    );
                 }
             }
             crate::ast::WindowFunc::Rank | crate::ast::WindowFunc::DenseRank => {
@@ -1615,7 +1722,10 @@ fn evaluate_window(rows: &mut [RowSlot], spec: &WindowSpec) {
                 prefix.push((0.0_f64, 0_i64));
                 for value in &numbers {
                     let (sum, count) = prefix.last().copied().unwrap_or((0.0, 0));
-                    prefix.push((sum + value.unwrap_or(0.0), count + i64::from(value.is_some())));
+                    prefix.push((
+                        sum + value.unwrap_or(0.0),
+                        count + i64::from(value.is_some()),
+                    ));
                 }
                 for (position, index) in group.iter().enumerate() {
                     let (start, end) = match &spec.frame {
@@ -1636,9 +1746,13 @@ fn evaluate_window(rows: &mut [RowSlot], spec: &WindowSpec) {
                                 count
                             },
                         ),
-                        crate::ast::WindowFunc::Sum if count == group.len() as i64 => Value::Float64(sum),
+                        crate::ast::WindowFunc::Sum if count == group.len() as i64 => {
+                            Value::Float64(sum)
+                        }
                         crate::ast::WindowFunc::Sum => Value::Float64(sum),
-                        crate::ast::WindowFunc::Avg => Value::Float64(if count == 0 { 0.0 } else { sum / count as f64 }),
+                        crate::ast::WindowFunc::Avg => {
+                            Value::Float64(if count == 0 { 0.0 } else { sum / count as f64 })
+                        }
                         crate::ast::WindowFunc::Min | crate::ast::WindowFunc::Max => {
                             let mut best: Option<Value> = None;
                             for offset in start..=end {
@@ -1650,8 +1764,10 @@ fn evaluate_window(rows: &mut [RowSlot], spec: &WindowSpec) {
                                     None => candidate,
                                     Some(current) => {
                                         let ordering = value_cmp(&candidate, &current);
-                                        if (spec.func == crate::ast::WindowFunc::Min && ordering == Ordering::Less)
-                                            || (spec.func == crate::ast::WindowFunc::Max && ordering == Ordering::Greater)
+                                        if (spec.func == crate::ast::WindowFunc::Min
+                                            && ordering == Ordering::Less)
+                                            || (spec.func == crate::ast::WindowFunc::Max
+                                                && ordering == Ordering::Greater)
                                         {
                                             candidate
                                         } else {
@@ -1702,7 +1818,11 @@ mod tests {
             Value::Null
         );
         assert_eq!(
-            eval_binary(BinaryOp::Concat, &Value::String("a".into()), &Value::String("b".into()))?,
+            eval_binary(
+                BinaryOp::Concat,
+                &Value::String("a".into()),
+                &Value::String("b".into())
+            )?,
             Value::String("ab".into())
         );
         assert!(eval_binary(BinaryOp::Div, &Value::Int64(1), &Value::Int64(0)).is_err());
@@ -1724,7 +1844,10 @@ mod tests {
             &[(AggFunc::Count, "age".to_owned(), "n".to_owned())],
         )?;
         assert_eq!(result.len(), 2);
-        assert_eq!(result[0].values, vec![Value::String("a".to_owned()), Value::Int64(2)]);
+        assert_eq!(
+            result[0].values,
+            vec![Value::String("a".to_owned()), Value::Int64(2)]
+        );
         Ok(())
     }
 }

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use takyonic_core::{TableId, Value};
 use takyonic_index::{
-    DistanceMetric, FullTextIndex, FtsPostingCache, GraphIndex, GraphStep, IndexMeta,
+    DistanceMetric, FtsPostingCache, FullTextIndex, GraphIndex, GraphStep, IndexMeta,
     SecondaryIndex, VectorIndex,
 };
 use takyonic_storage::Transaction;
@@ -54,11 +54,14 @@ fn projected_row(tx: &Transaction, key: &[u8], fields: &[String]) -> Result<Opti
                 };
                 (name.clone(), value)
             })
-            .fold((Vec::new(), Vec::new()), |(mut names, mut values), (name, value)| {
-                names.push(name);
-                values.push(value);
-                (names, values)
-            })
+            .fold(
+                (Vec::new(), Vec::new()),
+                |(mut names, mut values), (name, value)| {
+                    names.push(name);
+                    values.push(value);
+                    (names, values)
+                },
+            )
     })? {
         Some(result) => result,
         None => return Ok(None),
@@ -109,7 +112,8 @@ impl IndexRuntime {
 
     /// Atomically invalidates decoded posting snapshots after a restore.
     pub fn invalidate_fts_cache(&self) {
-        self.fts_cache.invalidate(self.fts_cache.epoch().saturating_add(1));
+        self.fts_cache
+            .invalidate(self.fts_cache.epoch().saturating_add(1));
     }
 
     fn definitions(&self, table_id: TableId) -> Result<Vec<IndexDefinition>> {
@@ -150,8 +154,11 @@ impl IndexRuntime {
         for definition in self.definitions(table_id)? {
             match definition.kind {
                 IndexKind::Secondary => {
-                    self.secondary(&definition)
-                        .put(tx, &Self::tuple(&definition, values), record_key)?;
+                    self.secondary(&definition).put(
+                        tx,
+                        &Self::tuple(&definition, values),
+                        record_key,
+                    )?;
                 }
                 IndexKind::FullText => {
                     let texts: Vec<&str> = definition
@@ -167,13 +174,14 @@ impl IndexRuntime {
                         .index_document(tx, record_key, &texts)?;
                 }
                 IndexKind::Vector => {
-                    let vector = definition
-                        .columns
-                        .iter()
-                        .find_map(|name| match column(values, name) {
-                            Some(Value::Vector(vector)) => Some(vector.clone()),
-                            _ => None,
-                        });
+                    let vector =
+                        definition
+                            .columns
+                            .iter()
+                            .find_map(|name| match column(values, name) {
+                                Some(Value::Vector(vector)) => Some(vector.clone()),
+                                _ => None,
+                            });
                     if let Some(vector) = vector {
                         let metric = DistanceMetric::from_name(
                             definition.metric.as_deref().unwrap_or("L2"),
@@ -231,9 +239,8 @@ impl IndexRuntime {
                         .delete_document(tx, record_key)?;
                 }
                 IndexKind::Vector => {
-                    let metric = DistanceMetric::from_name(
-                        definition.metric.as_deref().unwrap_or("L2"),
-                    )?;
+                    let metric =
+                        DistanceMetric::from_name(definition.metric.as_deref().unwrap_or("L2"))?;
                     let mut index = VectorIndex::new(
                         table_id,
                         index_id(&definition.name),
@@ -287,9 +294,12 @@ impl IndexRuntime {
             fields,
         } = plan
         {
-            let definition = self.catalog.get_index(index_name)?.ok_or_else(|| {
-                QueryError::NotFound { message: format!("index '{index_name}' missing") }
-            })?;
+            let definition =
+                self.catalog
+                    .get_index(index_name)?
+                    .ok_or_else(|| QueryError::NotFound {
+                        message: format!("index '{index_name}' missing"),
+                    })?;
             let tuples = self.secondary(&definition).scan_tuples(
                 tx,
                 low.as_deref(),
@@ -327,10 +337,16 @@ impl IndexRuntime {
         }
         let (keys, fields): (Vec<Vec<u8>>, &[String]) = match plan {
             ScanPlan::UniqueIndexGet { index_name, tuple } => {
-                let definition = self.catalog.get_index(index_name)?.ok_or_else(|| {
-                    QueryError::NotFound { message: format!("index '{index_name}' missing") }
-                })?;
-                (self.secondary(&definition).get(tx, tuple)?, &[] as &[String])
+                let definition =
+                    self.catalog
+                        .get_index(index_name)?
+                        .ok_or_else(|| QueryError::NotFound {
+                            message: format!("index '{index_name}' missing"),
+                        })?;
+                (
+                    self.secondary(&definition).get(tx, tuple)?,
+                    &[] as &[String],
+                )
             }
             ScanPlan::SecondaryIndexScan {
                 index_name,
@@ -338,9 +354,12 @@ impl IndexRuntime {
                 high,
                 include_high,
             } => {
-                let definition = self.catalog.get_index(index_name)?.ok_or_else(|| {
-                    QueryError::NotFound { message: format!("index '{index_name}' missing") }
-                })?;
+                let definition =
+                    self.catalog
+                        .get_index(index_name)?
+                        .ok_or_else(|| QueryError::NotFound {
+                            message: format!("index '{index_name}' missing"),
+                        })?;
                 let keys = if low.is_some() || high.is_some() {
                     self.secondary(&definition).range_scan(
                         tx,
@@ -381,19 +400,16 @@ impl IndexRuntime {
                 filter_field,
                 filter_value,
             } => {
-                let mut index = VectorIndex::new(
-                    *table_id,
-                    index_id(index_name),
-                    *dims,
-                    *metric,
-                    8,
-                    32,
-                    32,
-                );
+                let mut index =
+                    VectorIndex::new(*table_id, index_id(index_name), *dims, *metric, 8, 32, 32);
                 index.load(tx)?;
                 let predicate = |key: &[u8]| -> bool {
-                    let Some(bytes) = tx.get(key).ok().flatten() else { return false };
-                    let Ok(row) = RowView::new(&bytes) else { return false };
+                    let Some(bytes) = tx.get(key).ok().flatten() else {
+                        return false;
+                    };
+                    let Ok(row) = RowView::new(&bytes) else {
+                        return false;
+                    };
                     match (filter_field, filter_value) {
                         (Some(field), Some(expected)) => row
                             .get(field)
@@ -432,19 +448,25 @@ impl IndexRuntime {
                     .map(|step| GraphStep {
                         label: step.label.clone(),
                         reverse: step.reverse,
-                        target_table: step.target.as_ref().and_then(|name| mapping.get(name).copied()),
+                        target_table: step
+                            .target
+                            .as_ref()
+                            .and_then(|name| mapping.get(name).copied()),
                     })
                     .collect();
-                (GraphIndex::new().multi_hop(tx, source_key, &steps)?, &fields[..])
+                (
+                    GraphIndex::new().multi_hop(tx, source_key, &steps)?,
+                    &fields[..],
+                )
             }
             _ => return Ok(Vec::new()),
         };
         let mut rows = Vec::with_capacity(keys.len());
         for key in keys {
             if fields.is_empty() {
-                if let Some(slot) =
-                    tx.get_with(&key, |bytes| RowSlot::from_entry(key.clone(), bytes.to_vec()))?
-                {
+                if let Some(slot) = tx.get_with(&key, |bytes| {
+                    RowSlot::from_entry(key.clone(), bytes.to_vec())
+                })? {
                     rows.push(slot);
                 }
             } else if let Some(slot) = projected_row(tx, &key, fields)? {
@@ -454,4 +476,3 @@ impl IndexRuntime {
         Ok(rows)
     }
 }
-

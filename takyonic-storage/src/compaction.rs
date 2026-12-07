@@ -106,7 +106,9 @@ impl Compactor {
             }
             let versions = &entries[cursor..end];
             let base = if keep_base_for_snapshot {
-                versions.iter().find(|entry| entry.commit_ts < low_water_mark)
+                versions
+                    .iter()
+                    .find(|entry| entry.commit_ts < low_water_mark)
             } else {
                 None
             };
@@ -137,16 +139,18 @@ impl Compactor {
             }
 
             for entry in kept {
-                builder.add(&entry.key, entry.value.as_deref(), entry.commit_ts, entry.lsn);
+                builder.add(
+                    &entry.key,
+                    entry.value.as_deref(),
+                    entry.commit_ts,
+                    entry.lsn,
+                );
             }
             cursor = end;
         }
 
         let id = self.next_id;
-        self.next_id = self
-            .next_id
-            .checked_add(1)
-            .ok_or(StorageError::Overflow)?;
+        self.next_id = self.next_id.checked_add(1).ok_or(StorageError::Overflow)?;
         let output = builder.finish(&self.dir, id, level)?;
         Ok(Some(CompactionResult {
             input_ids: inputs.iter().map(|table| table.id).collect(),
@@ -216,7 +220,9 @@ mod tests {
         let mut compactor = Compactor::new(&dir, 3);
         let result = compactor
             .compact(&[first.clone(), second.clone()], 5, 1, true)?
-            .ok_or(StorageError::InvalidArgument { message: "no result".into() })?;
+            .ok_or(StorageError::InvalidArgument {
+                message: "no result".into(),
+            })?;
 
         assert_eq!(result.input_ids, vec![1, 2]);
         assert!(result.versions_dropped >= 1);
@@ -224,10 +230,17 @@ mod tests {
 
         let reader = SsTableReader::open(&result.output.path)?;
         let all = reader.iter_entries()?;
-        assert!(all.iter().any(|item| item.key == b"a" && item.commit_ts == 8));
-        assert!(all.iter().any(|item| item.key == b"b" && item.value.is_none()));
+        assert!(all
+            .iter()
+            .any(|item| item.key == b"a" && item.commit_ts == 8));
+        assert!(all
+            .iter()
+            .any(|item| item.key == b"b" && item.value.is_none()));
         assert!(!all.iter().any(|item| item.key == b"c"));
-        assert_eq!(reader.get(b"a", 100)?.map(|item| item.value), Some(Some(b"v2".to_vec())));
+        assert_eq!(
+            reader.get(b"a", 100)?.map(|item| item.value),
+            Some(Some(b"v2".to_vec()))
+        );
 
         for input in [&first, &second] {
             let _ = fs::remove_file(&input.path);
@@ -238,7 +251,8 @@ mod tests {
 
     #[test]
     fn empty_compaction_is_a_no_op() {
-        let dir = std::env::temp_dir().join(format!("takyonic-compact-empty-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("takyonic-compact-empty-{}", std::process::id()));
         let mut compactor = Compactor::new(&dir, 1);
         assert!(compactor.compact(&[], 0, 0, false).ok().flatten().is_none());
         assert_eq!(compactor.next_id(), 1);

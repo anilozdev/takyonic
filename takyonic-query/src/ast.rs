@@ -61,8 +61,14 @@ impl BinaryOp {
         match self {
             Self::Or => 1,
             Self::And => 2,
-            Self::Eq | Self::Ne | Self::Lt | Self::Le | Self::Gt | Self::Ge
-            | Self::Matches | Self::VectorDistance => 3,
+            Self::Eq
+            | Self::Ne
+            | Self::Lt
+            | Self::Le
+            | Self::Gt
+            | Self::Ge
+            | Self::Matches
+            | Self::VectorDistance => 3,
             Self::Add | Self::Sub | Self::Concat => 4,
             Self::Mul | Self::Div | Self::Mod => 5,
         }
@@ -321,9 +327,11 @@ pub fn parse_interval(text: &str) -> Result<i64> {
     let trimmed = text.trim();
     let (count, unit) = match trimmed.find(|character: char| !character.is_ascii_digit()) {
         Some(index) => (
-            trimmed[..index].parse::<i64>().map_err(|_| QueryError::Semantic {
-                message: format!("invalid interval '{trimmed}'"),
-            })?,
+            trimmed[..index]
+                .parse::<i64>()
+                .map_err(|_| QueryError::Semantic {
+                    message: format!("invalid interval '{trimmed}'"),
+                })?,
             trimmed[index..].trim().to_ascii_lowercase(),
         ),
         None => (
@@ -347,9 +355,11 @@ pub fn parse_interval(text: &str) -> Result<i64> {
             })
         }
     };
-    count.checked_mul(per_unit).ok_or_else(|| QueryError::Semantic {
-        message: "interval overflow".to_owned(),
-    })
+    count
+        .checked_mul(per_unit)
+        .ok_or_else(|| QueryError::Semantic {
+            message: "interval overflow".to_owned(),
+        })
 }
 
 /// An expression tree node.
@@ -429,7 +439,7 @@ pub enum Expr {
     /// A Wave 1 PostgreSQL scalar expression (`CASE`, `COALESCE`, `LIKE`, ...).
     Extended(ExtendedExpr),
     /// Analytic window function call.
-    Window { 
+    Window {
         /// Window function.
         func: WindowFunc,
         /// Aggregate argument (absent for ranking functions).
@@ -487,9 +497,9 @@ impl Statement {
         matches!(
             self.kind,
             StatementKind::Select { .. }
-            | StatementKind::SetOp { .. }
-            | StatementKind::Show { .. }
-            | StatementKind::Explain { .. }
+                | StatementKind::SetOp { .. }
+                | StatementKind::Show { .. }
+                | StatementKind::Explain { .. }
         )
     }
 }
@@ -1001,11 +1011,7 @@ impl<'arena> Ast<'arena> {
 /// Replaces every `Expr::Param(n)` in the parsed statement tree with the
 /// corresponding bound value. Validation is structured: `$0` and out-of-range
 /// indices produce [`QueryError::Parameter`].
-pub fn bind_parameters(
-    arena: &mut QueryArena,
-    root: StmtId,
-    params: &[Value],
-) -> Result<()> {
+pub fn bind_parameters(arena: &mut QueryArena, root: StmtId, params: &[Value]) -> Result<()> {
     bind_statement(arena, root, params)
 }
 
@@ -1013,10 +1019,18 @@ fn bind_statement(arena: &mut QueryArena, id: StmtId, params: &[Value]) -> Resul
     let kind = arena
         .get(id)
         .map(|statement| statement.kind.clone())
-        .ok_or_else(|| QueryError::Internal { message: "stale statement handle".into() })?;
+        .ok_or_else(|| QueryError::Internal {
+            message: "stale statement handle".into(),
+        })?;
     match kind {
         StatementKind::Explain { inner } => bind_statement(arena, inner, params)?,
-        StatementKind::SetOp { left, right, limit, offset, .. } => {
+        StatementKind::SetOp {
+            left,
+            right,
+            limit,
+            offset,
+            ..
+        } => {
             bind_statement(arena, left, params)?;
             bind_statement(arena, right, params)?;
             if let Some(expression) = limit {
@@ -1027,13 +1041,20 @@ fn bind_statement(arena: &mut QueryArena, id: StmtId, params: &[Value]) -> Resul
             }
         }
         StatementKind::AlterTable {
-            action: AlterAction::AddColumn { default: Some(expr), .. },
+            action:
+                AlterAction::AddColumn {
+                    default: Some(expr),
+                    ..
+                },
             ..
         } => bind_expr(arena, expr, params)?,
         StatementKind::With { ctes, inner } => {
-            let items = arena.get(ctes).cloned().ok_or_else(|| {
-                QueryError::Internal { message: "stale CTE list".into() }
-            })?;
+            let items = arena
+                .get(ctes)
+                .cloned()
+                .ok_or_else(|| QueryError::Internal {
+                    message: "stale CTE list".into(),
+                })?;
             for cte in items {
                 bind_statement(arena, cte.query, params)?;
             }
@@ -1048,11 +1069,16 @@ fn bind_statement(arena: &mut QueryArena, id: StmtId, params: &[Value]) -> Resul
             let lists = arena
                 .get(rows)
                 .cloned()
-                .ok_or_else(|| QueryError::Internal { message: "stale row list".into() })?;
-            for list in lists {
-                let expressions = arena.get(list).cloned().ok_or_else(|| {
-                    QueryError::Internal { message: "stale value list".into() }
+                .ok_or_else(|| QueryError::Internal {
+                    message: "stale row list".into(),
                 })?;
+            for list in lists {
+                let expressions = arena
+                    .get(list)
+                    .cloned()
+                    .ok_or_else(|| QueryError::Internal {
+                        message: "stale value list".into(),
+                    })?;
                 for expression in expressions {
                     bind_expr(arena, expression, params)?;
                 }
@@ -1061,7 +1087,11 @@ fn bind_statement(arena: &mut QueryArena, id: StmtId, params: &[Value]) -> Resul
                 bind_projections(arena, list, params)?;
             }
             if let Some(conflict) = on_conflict {
-                if let ConflictAction::Update { assignments, filter } = conflict.action {
+                if let ConflictAction::Update {
+                    assignments,
+                    filter,
+                } = conflict.action
+                {
                     bind_assignments(arena, assignments, params)?;
                     if let Some(expr) = filter {
                         bind_expr(arena, expr, params)?;
@@ -1082,9 +1112,12 @@ fn bind_statement(arena: &mut QueryArena, id: StmtId, params: &[Value]) -> Resul
             if let Some(query) = source.subquery {
                 bind_statement(arena, query, params)?;
             }
-            let items = arena.get(projections).cloned().ok_or_else(|| {
-                QueryError::Internal { message: "stale projection list".into() }
-            })?;
+            let items = arena
+                .get(projections)
+                .cloned()
+                .ok_or_else(|| QueryError::Internal {
+                    message: "stale projection list".into(),
+                })?;
             for projection in items {
                 if let Some(expression) = projection.expr {
                     bind_expr(arena, expression, params)?;
@@ -1123,7 +1156,9 @@ fn bind_statement(arena: &mut QueryArena, id: StmtId, params: &[Value]) -> Resul
                 bind_projections(arena, list, params)?;
             }
         }
-        StatementKind::Delete { filter, returning, .. } => {
+        StatementKind::Delete {
+            filter, returning, ..
+        } => {
             if let Some(expression) = filter {
                 bind_expr(arena, expression, params)?;
             }
@@ -1145,10 +1180,9 @@ fn bind_projections(
     id: ListId<Projection>,
     params: &[Value],
 ) -> Result<()> {
-    let items = arena
-        .get(id)
-        .cloned()
-        .ok_or_else(|| QueryError::Internal { message: "stale projection list".into() })?;
+    let items = arena.get(id).cloned().ok_or_else(|| QueryError::Internal {
+        message: "stale projection list".into(),
+    })?;
     for projection in items {
         if let Some(expression) = projection.expr {
             bind_expr(arena, expression, params)?;
@@ -1162,10 +1196,9 @@ fn bind_assignments(
     id: ListId<Assignment>,
     params: &[Value],
 ) -> Result<()> {
-    let items = arena
-        .get(id)
-        .cloned()
-        .ok_or_else(|| QueryError::Internal { message: "stale assignment list".into() })?;
+    let items = arena.get(id).cloned().ok_or_else(|| QueryError::Internal {
+        message: "stale assignment list".into(),
+    })?;
     for assignment in items {
         bind_expr(arena, assignment.value, params)?;
     }
@@ -1173,10 +1206,9 @@ fn bind_assignments(
 }
 
 fn bind_expr(arena: &mut QueryArena, id: ExprId, params: &[Value]) -> Result<()> {
-    let expression = arena
-        .get(id)
-        .cloned()
-        .ok_or_else(|| QueryError::Internal { message: "stale expression handle".into() })?;
+    let expression = arena.get(id).cloned().ok_or_else(|| QueryError::Internal {
+        message: "stale expression handle".into(),
+    })?;
     match expression {
         Expr::Param(index) => {
             let value = index
@@ -1207,13 +1239,20 @@ fn bind_expr(arena: &mut QueryArena, id: ExprId, params: &[Value]) -> Result<()>
                     bind_expr(arena, value, params)?;
                 }
             }
-            ExtendedExpr::Case { operand, arms, otherwise } => {
+            ExtendedExpr::Case {
+                operand,
+                arms,
+                otherwise,
+            } => {
                 if let Some(operand) = operand {
                     bind_expr(arena, operand, params)?;
                 }
-                let pairs = arena.get(arms).cloned().ok_or_else(|| QueryError::Internal {
-                    message: "stale CASE arm list".into(),
-                })?;
+                let pairs = arena
+                    .get(arms)
+                    .cloned()
+                    .ok_or_else(|| QueryError::Internal {
+                        message: "stale CASE arm list".into(),
+                    })?;
                 for (condition, value) in pairs {
                     bind_expr(arena, condition, params)?;
                     bind_expr(arena, value, params)?;
@@ -1231,21 +1270,31 @@ fn bind_expr(arena: &mut QueryArena, id: ExprId, params: &[Value]) -> Result<()>
                 bind_expr(arena, left, params)?;
                 bind_expr(arena, right, params)?;
             }
-            ExtendedExpr::Between { value, low, high, .. } => {
+            ExtendedExpr::Between {
+                value, low, high, ..
+            } => {
                 bind_expr(arena, value, params)?;
                 bind_expr(arena, low, params)?;
                 bind_expr(arena, high, params)?;
             }
             ExtendedExpr::InList { value, items, .. } => {
                 bind_expr(arena, value, params)?;
-                let list = arena.get(items).cloned().ok_or_else(|| QueryError::Internal {
-                    message: "stale IN list".into(),
-                })?;
+                let list = arena
+                    .get(items)
+                    .cloned()
+                    .ok_or_else(|| QueryError::Internal {
+                        message: "stale IN list".into(),
+                    })?;
                 for item in list {
                     bind_expr(arena, item, params)?;
                 }
             }
-            ExtendedExpr::Like { value, pattern, escape, .. } => {
+            ExtendedExpr::Like {
+                value,
+                pattern,
+                escape,
+                ..
+            } => {
                 bind_expr(arena, value, params)?;
                 bind_expr(arena, pattern, params)?;
                 if let Some(escape) = escape {
@@ -1270,15 +1319,22 @@ fn bind_expr(arena: &mut QueryArena, id: ExprId, params: &[Value]) -> Result<()>
             if let Some(arg) = arg {
                 bind_expr(arena, arg, params)?;
             }
-            let partitions = arena.get(partition_by).cloned().ok_or_else(|| {
-                QueryError::Internal { message: "stale partition list".into() }
-            })?;
+            let partitions =
+                arena
+                    .get(partition_by)
+                    .cloned()
+                    .ok_or_else(|| QueryError::Internal {
+                        message: "stale partition list".into(),
+                    })?;
             for expression in partitions {
                 bind_expr(arena, expression, params)?;
             }
-            let orders = arena.get(order_by).cloned().ok_or_else(|| {
-                QueryError::Internal { message: "stale window order list".into() }
-            })?;
+            let orders = arena
+                .get(order_by)
+                .cloned()
+                .ok_or_else(|| QueryError::Internal {
+                    message: "stale window order list".into(),
+                })?;
             for term in orders {
                 bind_expr(arena, term.expr, params)?;
             }
@@ -1299,7 +1355,9 @@ fn value_to_expr(value: &Value) -> Expr {
         Value::Vector(values) => Expr::Vector(values.clone()),
         Value::Decimal(value) => Expr::Float(value.as_f64()),
         Value::Timestamp(value) => Expr::Timestamp(value.as_nanos()),
-        Value::RecordId(value) => Expr::Str(String::from_utf8_lossy(value.key_bytes()).into_owned()),
+        Value::RecordId(value) => {
+            Expr::Str(String::from_utf8_lossy(value.key_bytes()).into_owned())
+        }
     }
 }
 

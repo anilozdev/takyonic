@@ -101,7 +101,9 @@ mod tests {
 
     #[test]
     fn display_and_sources() {
-        let err = NetError::Protocol { message: "bad".into() };
+        let err = NetError::Protocol {
+            message: "bad".into(),
+        };
         assert_eq!(err.to_string(), "protocol error: bad");
         assert!(err.source().is_none());
         let io = NetError::from(std::io::Error::other("x"));

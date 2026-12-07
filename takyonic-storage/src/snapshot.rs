@@ -25,16 +25,19 @@ impl SnapshotData {
         let mut out = SNAPSHOT_MAGIC.to_vec();
         out.push(SNAPSHOT_VERSION);
         out.extend_from_slice(&self.read_ts.to_le_bytes());
-        let count = u32::try_from(self.entries.len())
-            .map_err(|_| StorageError::InvalidArgument {
+        let count =
+            u32::try_from(self.entries.len()).map_err(|_| StorageError::InvalidArgument {
                 message: "too many snapshot entries".to_owned(),
             })?;
         out.extend_from_slice(&count.to_le_bytes());
         for (key, value) in &self.entries {
-            let key_len = u32::try_from(key.len())
-                .map_err(|_| StorageError::InvalidArgument { message: "snapshot key too long".into() })?;
-            let value_len = u32::try_from(value.len())
-                .map_err(|_| StorageError::InvalidArgument { message: "snapshot value too long".into() })?;
+            let key_len = u32::try_from(key.len()).map_err(|_| StorageError::InvalidArgument {
+                message: "snapshot key too long".into(),
+            })?;
+            let value_len =
+                u32::try_from(value.len()).map_err(|_| StorageError::InvalidArgument {
+                    message: "snapshot value too long".into(),
+                })?;
             out.extend_from_slice(&key_len.to_le_bytes());
             out.extend_from_slice(key);
             out.extend_from_slice(&value_len.to_le_bytes());
@@ -104,10 +107,14 @@ fn take_u32(bytes: &[u8], cursor: &mut usize) -> Result<u32> {
 fn take<'a>(bytes: &'a [u8], cursor: &mut usize, len: usize) -> Result<&'a [u8]> {
     let end = cursor
         .checked_add(len)
-        .ok_or_else(|| StorageError::InvalidArgument { message: "snapshot length overflow".into() })?;
+        .ok_or_else(|| StorageError::InvalidArgument {
+            message: "snapshot length overflow".into(),
+        })?;
     let slice = bytes
         .get(*cursor..end)
-        .ok_or_else(|| StorageError::InvalidArgument { message: "truncated snapshot".into() })?;
+        .ok_or_else(|| StorageError::InvalidArgument {
+            message: "truncated snapshot".into(),
+        })?;
     *cursor = end;
     Ok(slice)
 }
@@ -120,7 +127,10 @@ mod tests {
     fn snapshot_round_trip_and_corruption() -> Result<()> {
         let snapshot = SnapshotData {
             read_ts: 42,
-            entries: vec![(b"_sys/catalog/x".to_vec(), b"meta".to_vec()), (b"key".to_vec(), vec![])],
+            entries: vec![
+                (b"_sys/catalog/x".to_vec(), b"meta".to_vec()),
+                (b"key".to_vec(), vec![]),
+            ],
         };
         let bytes = snapshot.to_bytes()?;
         assert_eq!(SnapshotData::from_bytes(&bytes)?, snapshot);

@@ -12,7 +12,8 @@ static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn temp() -> Result<PathBuf, Box<dyn Error>> {
     let id = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("takyonic-block-index-{}-{id}", std::process::id()));
+    let path =
+        std::env::temp_dir().join(format!("takyonic-block-index-{}-{id}", std::process::id()));
     fs::create_dir_all(&path)?;
     Ok(path)
 }
@@ -46,7 +47,10 @@ fn open_loads_index_without_populating_block_cache() -> Result<(), Box<dyn Error
     let reader = SsTableReader::open_with_cache(&path, Some(Arc::clone(&cache)))?;
     assert_eq!(reader.stats().blocks_total, 1);
     let stats = cache.stats()?;
-    assert_eq!(stats.entries, 0, "index loading must not populate BlockCache");
+    assert_eq!(
+        stats.entries, 0,
+        "index loading must not populate BlockCache"
+    );
     assert_eq!(stats.misses, 0, "index loading must not probe BlockCache");
     drop(reader);
     drop(engine);

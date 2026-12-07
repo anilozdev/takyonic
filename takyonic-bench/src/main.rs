@@ -51,7 +51,10 @@ fn parse_args() -> Result<ParsedArgs> {
         }
     }
     Ok(ParsedArgs::Run {
-        config: suite.map_or_else(|| RunConfig::all(quick), |value| RunConfig::filtered(quick, value)),
+        config: suite.map_or_else(
+            || RunConfig::all(quick),
+            |value| RunConfig::filtered(quick, value),
+        ),
         json,
     })
 }

@@ -11,27 +11,24 @@ pub const fn floor_div(value: i64, width: i64) -> i64 {
 }
 use takyonic_index::DistanceMetric;
 
+use crate::ast::{parse_interval, WindowFrame, WindowFunc};
 use crate::ast::{
     AggFunc, AlterAction, Ast, BinaryOp as AstBinaryOp, Expr, ExprId,
     ExtendedExpr as AstExtendedExpr, IndexKind, JoinKind, OrderTerm, Projection as AstProjection,
     SetOpKind, Source, StmtId, SubqueryKind, UnaryOp as AstUnaryOp,
 };
-use crate::ast::{parse_interval, WindowFrame, WindowFunc};
 use crate::catalog::{
     normalize_name, record_key, table_record_prefix, Catalog, FieldSchema, IndexDefinition,
     TableMeta,
 };
-use crate::virtual_catalog::VirtualRelation;
 use crate::error::{QueryError, Result};
 use crate::stats::{PredicateKind, StatsStore, TableStats};
 use crate::vector::{VectorBucketSpec, VectorPredicate};
+use crate::virtual_catalog::VirtualRelation;
 
 /// Version string reported to PostgreSQL drivers that sniff `version()`.
-pub const SERVER_VERSION: &str = concat!(
-    "PostgreSQL 16.0 (Takyonic ",
-    env!("CARGO_PKG_VERSION"),
-    ")"
-);
+pub const SERVER_VERSION: &str =
+    concat!("PostgreSQL 16.0 (Takyonic ", env!("CARGO_PKG_VERSION"), ")");
 
 /// Built-in value of a PostgreSQL session parameter.
 #[must_use]
@@ -104,9 +101,12 @@ pub fn apply_cast(value: &Value, type_name: &str) -> Result<Value> {
                 Value::Int64(number) => *number,
                 Value::Float64(number) => *number as i64,
                 Value::Bool(flag) => i64::from(*flag),
-                _ => value_text(value).trim().parse::<i64>().map_err(|_| QueryError::Semantic {
-                    message: format!("cannot cast to integer: {value:?}"),
-                })?,
+                _ => value_text(value)
+                    .trim()
+                    .parse::<i64>()
+                    .map_err(|_| QueryError::Semantic {
+                        message: format!("cannot cast to integer: {value:?}"),
+                    })?,
             };
             Ok(Value::Int64(number))
         }
@@ -117,10 +117,19 @@ pub fn apply_cast(value: &Value, type_name: &str) -> Result<Value> {
             let number = match value {
                 Value::Float64(number) => *number,
                 Value::Int64(number) => *number as f64,
-                Value::Bool(flag) => if *flag { 1.0 } else { 0.0 },
-                _ => value_text(value).trim().parse::<f64>().map_err(|_| QueryError::Semantic {
-                    message: format!("cannot cast to float: {value:?}"),
-                })?,
+                Value::Bool(flag) => {
+                    if *flag {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                }
+                _ => value_text(value)
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| QueryError::Semantic {
+                        message: format!("cannot cast to float: {value:?}"),
+                    })?,
             };
             Ok(Value::Float64(number))
         }
@@ -180,7 +189,9 @@ pub fn eval_row_expr(expr: &ScalarExpr, columns: &[String], values: &[Value]) ->
                     None => None,
                 },
             };
-            Ok(position.and_then(|index| values.get(index).cloned()).unwrap_or(Value::Null))
+            Ok(position
+                .and_then(|index| values.get(index).cloned())
+                .unwrap_or(Value::Null))
         }
         ScalarExpr::Unary { op, operand } => {
             let value = eval_row_expr(operand, columns, values)?;
@@ -191,11 +202,17 @@ pub fn eval_row_expr(expr: &ScalarExpr, columns: &[String], values: &[Value]) ->
                     _ => Ok(Value::Bool(!crate::vm::truthy_value(&value))),
                 },
                 AstUnaryOp::Neg => match value {
-                    Value::Int64(number) => Ok(Value::Int64(number.checked_neg().ok_or_else(|| {
-                        QueryError::Semantic { message: "integer negation overflow".into() }
-                    })?)),
+                    Value::Int64(number) => {
+                        Ok(Value::Int64(number.checked_neg().ok_or_else(|| {
+                            QueryError::Semantic {
+                                message: "integer negation overflow".into(),
+                            }
+                        })?))
+                    }
                     Value::Float64(number) => Ok(Value::Float64(-number)),
-                    _ => Err(QueryError::Semantic { message: "unary '-' requires a number".into() }),
+                    _ => Err(QueryError::Semantic {
+                        message: "unary '-' requires a number".into(),
+                    }),
                 },
             }
         }
@@ -224,7 +241,10 @@ pub fn eval_row_expr(expr: &ScalarExpr, columns: &[String], values: &[Value]) ->
         }),
         ScalarExpr::RecordId { table, key } => {
             let id = table.parse::<u32>().unwrap_or(0);
-            Ok(Value::RecordId(RecordId::new(TableId::new(id), key.as_bytes())))
+            Ok(Value::RecordId(RecordId::new(
+                TableId::new(id),
+                key.as_bytes(),
+            )))
         }
     }
 }
@@ -235,7 +255,7 @@ pub const ROWS_PER_BLOCK: f64 = 64.0;
 pub const IO_WEIGHT: f64 = 10.0;
 
 /// Runtime shape of a Wave 1 extended expression. The compiler evaluates each
-/// child into a register in the order returned by [`ExtendedScalar::children`],
+/// child into a register in the order returned by [`ExtendedScalar::descriptor`],
 /// then passes those values to [`eval_extended_values`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExtendedKind {
@@ -362,7 +382,11 @@ impl ExtendedScalar {
     #[must_use]
     pub fn descriptor(&self) -> (ExtendedKind, Vec<&ScalarExpr>) {
         match self {
-            Self::Case { operand, arms, otherwise } => {
+            Self::Case {
+                operand,
+                arms,
+                otherwise,
+            } => {
                 let mut children = Vec::new();
                 if let Some(operand) = operand {
                     children.push(operand.as_ref());
@@ -383,27 +407,41 @@ impl ExtendedScalar {
                     children,
                 )
             }
-            Self::Coalesce(args) => (
-                ExtendedKind::Coalesce(args.len()),
-                args.iter().collect(),
-            ),
-            Self::NullIf { left, right } => (
-                ExtendedKind::NullIf,
-                vec![left.as_ref(), right.as_ref()],
-            ),
-            Self::Between { value, low, high, negated } => (
+            Self::Coalesce(args) => (ExtendedKind::Coalesce(args.len()), args.iter().collect()),
+            Self::NullIf { left, right } => {
+                (ExtendedKind::NullIf, vec![left.as_ref(), right.as_ref()])
+            }
+            Self::Between {
+                value,
+                low,
+                high,
+                negated,
+            } => (
                 ExtendedKind::Between { negated: *negated },
                 vec![value.as_ref(), low.as_ref(), high.as_ref()],
             ),
-            Self::InList { value, items, negated } => {
+            Self::InList {
+                value,
+                items,
+                negated,
+            } => {
                 let mut children = vec![value.as_ref()];
                 children.extend(items.iter());
                 (
-                    ExtendedKind::InList { arity: children.len(), negated: *negated },
+                    ExtendedKind::InList {
+                        arity: children.len(),
+                        negated: *negated,
+                    },
                     children,
                 )
             }
-            Self::Like { value, pattern, escape, negated, insensitive } => {
+            Self::Like {
+                value,
+                pattern,
+                escape,
+                negated,
+                insensitive,
+            } => {
                 let mut children = vec![value.as_ref(), pattern.as_ref()];
                 if let Some(escape) = escape {
                     children.push(escape.as_ref());
@@ -422,7 +460,10 @@ impl ExtendedScalar {
                 vec![value.as_ref()],
             ),
             Self::Func { name, args } => (
-                ExtendedKind::Func { name: name.clone(), arity: args.len() },
+                ExtendedKind::Func {
+                    name: name.clone(),
+                    arity: args.len(),
+                },
                 args.iter().collect(),
             ),
         }
@@ -432,7 +473,11 @@ impl ExtendedScalar {
 /// Evaluates an extended expression from its evaluated child values.
 pub fn eval_extended_values(kind: &ExtendedKind, args: &[Value]) -> Result<Value> {
     match kind {
-        ExtendedKind::Case { operand, arms, otherwise } => {
+        ExtendedKind::Case {
+            operand,
+            arms,
+            otherwise,
+        } => {
             let mut index = 0_usize;
             let subject = if *operand {
                 let value = args.get(index).ok_or_else(|| QueryError::Internal {
@@ -489,9 +534,10 @@ pub fn eval_extended_values(kind: &ExtendedKind, args: &[Value]) -> Result<Value
             let lower = crate::vm::compare_values(&low, &value);
             let upper = crate::vm::compare_values(&value, &high);
             match (lower, upper) {
-                (Some(Ordering::Less | Ordering::Equal), Some(Ordering::Less | Ordering::Equal)) => {
-                    Ok(Value::Bool(!negated))
-                }
+                (
+                    Some(Ordering::Less | Ordering::Equal),
+                    Some(Ordering::Less | Ordering::Equal),
+                ) => Ok(Value::Bool(!negated)),
                 _ => Ok(Value::Bool(*negated)),
             }
         }
@@ -514,7 +560,11 @@ pub fn eval_extended_values(kind: &ExtendedKind, args: &[Value]) -> Result<Value
                 Ok(Value::Bool(*negated))
             }
         }
-        ExtendedKind::Like { escape, negated, insensitive } => {
+        ExtendedKind::Like {
+            escape,
+            negated,
+            insensitive,
+        } => {
             let value = args.first().cloned().unwrap_or(Value::Null);
             let pattern = args.get(1).cloned().unwrap_or(Value::Null);
             let escape_value = if *escape { args.get(2) } else { None };
@@ -523,11 +573,19 @@ pub fn eval_extended_values(kind: &ExtendedKind, args: &[Value]) -> Result<Value
             }
             let text = match value {
                 Value::String(text) => text,
-                _ => return Err(QueryError::Semantic { message: "LIKE requires a string".into() }),
+                _ => {
+                    return Err(QueryError::Semantic {
+                        message: "LIKE requires a string".into(),
+                    })
+                }
             };
             let pattern = match pattern {
                 Value::String(text) => text,
-                _ => return Err(QueryError::Semantic { message: "LIKE requires a string pattern".into() }),
+                _ => {
+                    return Err(QueryError::Semantic {
+                        message: "LIKE requires a string pattern".into(),
+                    })
+                }
             };
             let escape_char = match escape_value {
                 Some(Value::String(text)) => text.chars().next(),
@@ -550,16 +608,22 @@ pub fn eval_scalar_func(name: &str, args: &[Value]) -> Result<Value> {
     match name {
         "ABS" => match first {
             Value::Null => Ok(Value::Null),
-            Value::Int64(value) => value
-                .checked_abs()
-                .map(Value::Int64)
-                .ok_or_else(|| QueryError::Semantic { message: "ABS overflow".into() }),
+            Value::Int64(value) => {
+                value
+                    .checked_abs()
+                    .map(Value::Int64)
+                    .ok_or_else(|| QueryError::Semantic {
+                        message: "ABS overflow".into(),
+                    })
+            }
             Value::Float64(value) => Ok(Value::Float64(value.abs())),
             Value::Decimal(value) => Ok(Value::Decimal(Decimal::new(
                 value.mantissa().abs(),
                 value.scale(),
             )?)),
-            _ => Err(QueryError::Semantic { message: "ABS requires a number".into() }),
+            _ => Err(QueryError::Semantic {
+                message: "ABS requires a number".into(),
+            }),
         },
         "ROUND" => match first {
             Value::Null => Ok(Value::Null),
@@ -569,12 +633,18 @@ pub fn eval_scalar_func(name: &str, args: &[Value]) -> Result<Value> {
                     Some(Value::Int64(digits)) => (*digits).clamp(0, 15) as i32,
                     Some(Value::Null) => return Ok(Value::Null),
                     None => 0,
-                    _ => return Err(QueryError::Semantic { message: "ROUND scale must be an integer".into() }),
+                    _ => {
+                        return Err(QueryError::Semantic {
+                            message: "ROUND scale must be an integer".into(),
+                        })
+                    }
                 };
                 let factor = 10_f64.powi(digits);
                 Ok(Value::Float64((value * factor).round() / factor))
             }
-            _ => Err(QueryError::Semantic { message: "ROUND requires a number".into() }),
+            _ => Err(QueryError::Semantic {
+                message: "ROUND requires a number".into(),
+            }),
         },
         "FLOOR" | "CEIL" | "CEILING" => match first {
             Value::Null => Ok(Value::Null),
@@ -584,7 +654,9 @@ pub fn eval_scalar_func(name: &str, args: &[Value]) -> Result<Value> {
             } else {
                 value.ceil()
             })),
-            _ => Err(QueryError::Semantic { message: "FLOOR/CEIL require a number".into() }),
+            _ => Err(QueryError::Semantic {
+                message: "FLOOR/CEIL require a number".into(),
+            }),
         },
         "LOWER" | "UPPER" => match first {
             Value::Null => Ok(Value::Null),
@@ -593,19 +665,25 @@ pub fn eval_scalar_func(name: &str, args: &[Value]) -> Result<Value> {
             } else {
                 text.to_uppercase()
             })),
-            _ => Err(QueryError::Semantic { message: "LOWER/UPPER require a string".into() }),
+            _ => Err(QueryError::Semantic {
+                message: "LOWER/UPPER require a string".into(),
+            }),
         },
         "LENGTH" | "CHAR_LENGTH" | "CHARACTER_LENGTH" => match first {
             Value::Null => Ok(Value::Null),
             Value::String(text) => Ok(Value::Int64(text.chars().count() as i64)),
             Value::Bytes(bytes) => Ok(Value::Int64(bytes.len() as i64)),
-            _ => Err(QueryError::Semantic { message: "LENGTH requires a string".into() }),
+            _ => Err(QueryError::Semantic {
+                message: "LENGTH requires a string".into(),
+            }),
         },
         "OCTET_LENGTH" => match first {
             Value::Null => Ok(Value::Null),
             Value::String(text) => Ok(Value::Int64(text.len() as i64)),
             Value::Bytes(bytes) => Ok(Value::Int64(bytes.len() as i64)),
-            _ => Err(QueryError::Semantic { message: "OCTET_LENGTH requires a string".into() }),
+            _ => Err(QueryError::Semantic {
+                message: "OCTET_LENGTH requires a string".into(),
+            }),
         },
         "TRIM" | "BTRIM" => {
             let (chars, text) = if args.len() >= 2 {
@@ -631,19 +709,29 @@ pub fn eval_scalar_func(name: &str, args: &[Value]) -> Result<Value> {
                         text.trim_matches(|c| set.contains(c)).to_owned()
                     }))
                 }
-                _ => Err(QueryError::Semantic { message: "TRIM requires a string".into() }),
+                _ => Err(QueryError::Semantic {
+                    message: "TRIM requires a string".into(),
+                }),
             }
         }
         "SUBSTRING" | "SUBSTR" => {
             let text = match first {
                 Value::Null => return Ok(Value::Null),
                 Value::String(text) => text,
-                _ => return Err(QueryError::Semantic { message: "SUBSTRING requires a string".into() }),
+                _ => {
+                    return Err(QueryError::Semantic {
+                        message: "SUBSTRING requires a string".into(),
+                    })
+                }
             };
             let start = match args.get(1) {
                 Some(Value::Int64(value)) => *value,
                 Some(Value::Null) => return Ok(Value::Null),
-                _ => return Err(QueryError::Semantic { message: "SUBSTRING start must be an integer".into() }),
+                _ => {
+                    return Err(QueryError::Semantic {
+                        message: "SUBSTRING start must be an integer".into(),
+                    })
+                }
             };
             let chars: Vec<char> = text.chars().collect();
             let from = (start - 1).max(0) as usize;
@@ -654,7 +742,11 @@ pub fn eval_scalar_func(name: &str, args: &[Value]) -> Result<Value> {
                 Some(Value::Int64(length)) => (from + (*length).max(0) as usize).min(chars.len()),
                 Some(Value::Null) => return Ok(Value::Null),
                 None => chars.len(),
-                _ => return Err(QueryError::Semantic { message: "SUBSTRING length must be an integer".into() }),
+                _ => {
+                    return Err(QueryError::Semantic {
+                        message: "SUBSTRING length must be an integer".into(),
+                    })
+                }
             };
             Ok(Value::String(chars[from..to.max(from)].iter().collect()))
         }
@@ -667,7 +759,11 @@ pub fn eval_scalar_func(name: &str, args: &[Value]) -> Result<Value> {
             let oid = match first {
                 Value::Int64(value) => value,
                 Value::Null => return Ok(Value::Null),
-                _ => return Err(QueryError::Semantic { message: "format_type requires an OID".into() }),
+                _ => {
+                    return Err(QueryError::Semantic {
+                        message: "format_type requires an OID".into(),
+                    })
+                }
             };
             let name = match oid {
                 16 => "boolean",
@@ -886,7 +982,10 @@ impl ScalarExpr {
             Self::Vector(values) => Ok(Value::Vector(values.clone())),
             Self::RecordId { table, key } => {
                 let id = table.parse::<u32>().unwrap_or(0);
-                Ok(Value::RecordId(RecordId::new(TableId::new(id), key.as_bytes())))
+                Ok(Value::RecordId(RecordId::new(
+                    TableId::new(id),
+                    key.as_bytes(),
+                )))
             }
             Self::Unary { op, operand } => {
                 let value = operand.eval_const()?;
@@ -897,12 +996,13 @@ impl ScalarExpr {
                         _ => Ok(Value::Bool(!crate::vm::truthy_value(&value))),
                     },
                     AstUnaryOp::Neg => match value {
-                        Value::Int64(value) => value
-                            .checked_neg()
-                            .map(Value::Int64)
-                            .ok_or_else(|| QueryError::Semantic {
-                                message: "integer negation overflow".to_owned(),
-                            }),
+                        Value::Int64(value) => {
+                            value.checked_neg().map(Value::Int64).ok_or_else(|| {
+                                QueryError::Semantic {
+                                    message: "integer negation overflow".to_owned(),
+                                }
+                            })
+                        }
                         Value::Float64(value) => Ok(Value::Float64(-value)),
                         _ => Err(QueryError::Semantic {
                             message: "unary '-' requires a numeric operand".to_owned(),
@@ -933,7 +1033,11 @@ impl ScalarExpr {
                         })
                     }
                 };
-                let base = match origin.as_ref().map(|value| value.eval_const()).transpose()? {
+                let base = match origin
+                    .as_ref()
+                    .map(|value| value.eval_const())
+                    .transpose()?
+                {
                     Some(Value::Timestamp(value)) => value.as_nanos(),
                     Some(Value::Int64(value)) => value,
                     None => 0,
@@ -958,12 +1062,11 @@ impl ScalarExpr {
             }
             Self::Cast { expr, type_name } => apply_cast(&expr.eval_const()?, type_name),
             Self::SystemFunc(name) => Ok(Value::String(system_function(name))),
-            Self::Window { .. }
-            | Self::Call { .. }
-            | Self::Subquery { .. }
-            | Self::Field(_) => Err(QueryError::Semantic {
-                message: "expression is not a compile-time constant".to_owned(),
-            }),
+            Self::Window { .. } | Self::Call { .. } | Self::Subquery { .. } | Self::Field(_) => {
+                Err(QueryError::Semantic {
+                    message: "expression is not a compile-time constant".to_owned(),
+                })
+            }
         }
     }
 }
@@ -1231,12 +1334,12 @@ impl PhysicalPlan {
         matches!(
             self.kind,
             PlanKind::Select { .. }
-            | PlanKind::SetOp { .. }
-            | PlanKind::Window { .. }
-            | PlanKind::VectorAggregate { .. }
-            | PlanKind::VectorWindow { .. }
-            | PlanKind::SystemShow { .. }
-            | PlanKind::Explain { .. }
+                | PlanKind::SetOp { .. }
+                | PlanKind::Window { .. }
+                | PlanKind::VectorAggregate { .. }
+                | PlanKind::VectorWindow { .. }
+                | PlanKind::SystemShow { .. }
+                | PlanKind::Explain { .. }
         )
     }
 }
@@ -1587,7 +1690,14 @@ impl Planner {
                     message: "deallocate all".to_owned(),
                 },
             }),
-            K::CreateTable { name, mode, fields, primary_key, uniques, if_not_exists } => {
+            K::CreateTable {
+                name,
+                mode,
+                fields,
+                primary_key,
+                uniques,
+                if_not_exists,
+            } => {
                 let defs = ast.list(*fields)?;
                 let mut schema = Vec::with_capacity(defs.len());
                 for field in defs {
@@ -1618,24 +1728,21 @@ impl Planner {
                     mode: *mode,
                     fields: schema,
                 };
-                let make_index = |columns: Vec<String>, prefix: &str, suffix: String| IndexDefinition {
-                    name: format!("{prefix}_{}_{suffix}", table_name),
-                    table: table_name.clone(),
-                    table_id: meta.id,
-                    kind: crate::ast::IndexKind::Secondary,
-                    columns,
-                    unique: true,
-                    metric: None,
-                    dims: None,
-                };
+                let make_index =
+                    |columns: Vec<String>, prefix: &str, suffix: String| IndexDefinition {
+                        name: format!("{prefix}_{}_{suffix}", table_name),
+                        table: table_name.clone(),
+                        table_id: meta.id,
+                        kind: crate::ast::IndexKind::Secondary,
+                        columns,
+                        unique: true,
+                        metric: None,
+                        dims: None,
+                    };
                 let mut indexes = Vec::new();
                 if let Some(columns) = primary_key {
                     let columns = ast.list(*columns)?.to_vec();
-                    indexes.push(make_index(
-                        columns.clone(),
-                        "pk",
-                        columns.join("_"),
-                    ));
+                    indexes.push(make_index(columns.clone(), "pk", columns.join("_")));
                 }
                 for (position, columns) in ast.list(*uniques)?.iter().enumerate() {
                     let columns = ast.list(*columns)?.to_vec();
@@ -1655,39 +1762,41 @@ impl Planner {
                     kind: PlanKind::CreateTable { meta, indexes },
                 })
             }
-            K::DropTable { name, if_exists } => {
-                match self.catalog.get(name)? {
-                    Some(_) => Ok(PhysicalPlan {
-                        description: format!("DropTable({name})"),
-                        cost: trivial_cost(),
-                        kind: PlanKind::DropTable { name: name.clone() },
-                    }),
-                    None if *if_exists => Ok(PhysicalPlan {
-                        description: format!("DropTableIfExists({name})"),
-                        cost: trivial_cost(),
-                        kind: PlanKind::Noop {
-                            message: format!("table '{name}' does not exist, skipping"),
-                        },
-                    }),
-                    None => Err(QueryError::NotFound {
-                        message: format!("table '{name}' does not exist"),
-                    }),
-                }
-            }
+            K::DropTable { name, if_exists } => match self.catalog.get(name)? {
+                Some(_) => Ok(PhysicalPlan {
+                    description: format!("DropTable({name})"),
+                    cost: trivial_cost(),
+                    kind: PlanKind::DropTable { name: name.clone() },
+                }),
+                None if *if_exists => Ok(PhysicalPlan {
+                    description: format!("DropTableIfExists({name})"),
+                    cost: trivial_cost(),
+                    kind: PlanKind::Noop {
+                        message: format!("table '{name}' does not exist, skipping"),
+                    },
+                }),
+                None => Err(QueryError::NotFound {
+                    message: format!("table '{name}' does not exist"),
+                }),
+            },
             K::Truncate { name } => {
                 let meta = self.catalog.require(name)?;
                 Ok(PhysicalPlan {
                     description: format!("Truncate({})", meta.name),
                     cost: trivial_cost(),
-                    kind: PlanKind::Truncate { table_id: meta.id, name: meta.name.clone() },
+                    kind: PlanKind::Truncate {
+                        table_id: meta.id,
+                        name: meta.name.clone(),
+                    },
                 })
             }
             K::AlterTable { name, action } => {
                 self.catalog.require(name)?;
                 let default_value = match action {
-                    AlterAction::AddColumn { default: Some(expr), .. } => {
-                        Some(self.scalar(ast, *expr)?.eval_const()?)
-                    }
+                    AlterAction::AddColumn {
+                        default: Some(expr),
+                        ..
+                    } => Some(self.scalar(ast, *expr)?.eval_const()?),
                     _ => None,
                 };
                 Ok(PhysicalPlan {
@@ -1700,7 +1809,15 @@ impl Planner {
                     },
                 })
             }
-            K::SetOp { left, right, op, all, order_by, limit, offset } => {
+            K::SetOp {
+                left,
+                right,
+                op,
+                all,
+                order_by,
+                limit,
+                offset,
+            } => {
                 let left_ast = Ast::new(ast.arena, *left)?;
                 let right_ast = Ast::new(ast.arena, *right)?;
                 let left_plan = self.plan_kind(&left_ast, &left_ast.statement.kind)?;
@@ -1723,12 +1840,14 @@ impl Planner {
                         alias: Some(name),
                     })
                     .collect();
-                let order_terms = self.resolve_order_terms(
-                    ast.list(*order_by)?.to_vec(),
-                    &projections,
-                )?;
+                let order_terms =
+                    self.resolve_order_terms(ast.list(*order_by)?.to_vec(), &projections)?;
                 Ok(PhysicalPlan {
-                    description: format!("{op:?}{} -> {}", if *all { " ALL" } else { "" }, left_plan.description),
+                    description: format!(
+                        "{op:?}{} -> {}",
+                        if *all { " ALL" } else { "" },
+                        left_plan.description
+                    ),
                     cost: trivial_cost(),
                     kind: PlanKind::SetOp {
                         left: Box::new(left_plan),
@@ -1782,7 +1901,11 @@ impl Planner {
                 };
                 Ok(PhysicalPlan {
                     description: format!("Backup({path})"),
-                    cost: PlanCost { io_cost: 10.0, cpu_cost: 10.0, estimated_rows: 0.0 },
+                    cost: PlanCost {
+                        io_cost: 10.0,
+                        cpu_cost: 10.0,
+                        estimated_rows: 0.0,
+                    },
                     kind: PlanKind::Backup { path },
                 })
             }
@@ -1795,7 +1918,11 @@ impl Planner {
                 };
                 Ok(PhysicalPlan {
                     description: format!("Restore({path})"),
-                    cost: PlanCost { io_cost: 10.0, cpu_cost: 10.0, estimated_rows: 0.0 },
+                    cost: PlanCost {
+                        io_cost: 10.0,
+                        cpu_cost: 10.0,
+                        estimated_rows: 0.0,
+                    },
                     kind: PlanKind::Restore { path },
                 })
             }
@@ -1829,7 +1956,9 @@ impl Planner {
                     for column in &clause.target {
                         let valid = column == "id"
                             || unique_targets.iter().any(|index| {
-                                index.unique && index.columns.len() == 1 && &index.columns[0] == column
+                                index.unique
+                                    && index.columns.len() == 1
+                                    && &index.columns[0] == column
                             });
                         if !valid {
                             return Err(QueryError::Semantic {
@@ -1878,20 +2007,26 @@ impl Planner {
                         conflict_nothing: on_conflict.as_ref().is_some_and(|clause| {
                             matches!(clause.action, crate::ast::ConflictAction::Nothing)
                         }),
-                        conflict_assignments: match on_conflict.as_ref().map(|clause| &clause.action) {
+                        conflict_assignments: match on_conflict
+                            .as_ref()
+                            .map(|clause| &clause.action)
+                        {
                             Some(crate::ast::ConflictAction::Update { assignments, .. }) => {
                                 let mut out = Vec::new();
                                 for assignment in ast.list(*assignments)? {
-                                    out.push((assignment.field.clone(), self.scalar(ast, assignment.value)?));
+                                    out.push((
+                                        assignment.field.clone(),
+                                        self.scalar(ast, assignment.value)?,
+                                    ));
                                 }
                                 out
                             }
                             _ => Vec::new(),
                         },
                         conflict_filter: match on_conflict.as_ref().map(|clause| &clause.action) {
-                            Some(crate::ast::ConflictAction::Update { filter: Some(expr), .. }) => {
-                                Some(self.scalar(ast, *expr)?)
-                            }
+                            Some(crate::ast::ConflictAction::Update {
+                                filter: Some(expr), ..
+                            }) => Some(self.scalar(ast, *expr)?),
                             _ => None,
                         },
                     },
@@ -1920,7 +2055,10 @@ impl Planner {
                 if source_name == "__no_from__" {
                     virtual_rows = Some((vec!["dummy".to_owned()], vec![vec![Value::Int64(1)]]));
                 } else if let Some(relation) = VirtualRelation::resolve(&source.table) {
-                    virtual_rows = Some((relation.columns(), relation.rows(&self.catalog, &self.stats)?));
+                    virtual_rows = Some((
+                        relation.columns(),
+                        relation.rows(&self.catalog, &self.stats)?,
+                    ));
                 }
                 if let Some((columns, rows)) = virtual_rows {
                     let projections = self.projections(ast, *projections)?;
@@ -2067,9 +2205,7 @@ impl Planner {
                     Some(expr) => Some(self.scalar(ast, *expr)?),
                     None => None,
                 };
-                let correlation_alias = alias
-                    .clone()
-                    .unwrap_or_else(|| source.table.clone());
+                let correlation_alias = alias.clone().unwrap_or_else(|| source.table.clone());
                 for projection in &mut projections {
                     if let Some(expr) = &mut projection.expr {
                         Self::tag_subquery_alias(expr, &correlation_alias);
@@ -2104,7 +2240,10 @@ impl Planner {
                 let cost = self.estimate(&scan, &stats, filter.as_ref());
                 let bounds = timestamp_bounds(filter.as_ref());
                 if let Some((_, _, _)) = &bounds {
-                    if !matches!(scan, ScanPlan::SecondaryIndexScan { .. } | ScanPlan::IndexOnlyScan { .. }) {
+                    if !matches!(
+                        scan,
+                        ScanPlan::SecondaryIndexScan { .. } | ScanPlan::IndexOnlyScan { .. }
+                    ) {
                         let prefix = table_record_prefix(meta.id);
                         let mut end = prefix.clone();
                         end.push(0xFF);
@@ -2120,7 +2259,10 @@ impl Planner {
                 let group_names = ast.list(*group_by)?.to_vec();
                 if projections.iter().any(|projection| {
                     matches!(projection.expr, Some(ScalarExpr::Window { .. }))
-                        && projection.alias.as_ref().is_some_and(|alias| group_names.contains(alias))
+                        && projection
+                            .alias
+                            .as_ref()
+                            .is_some_and(|alias| group_names.contains(alias))
                 }) {
                     return Err(QueryError::Semantic {
                         message: "window functions are not allowed in GROUP BY".to_owned(),
@@ -2168,12 +2310,18 @@ impl Planner {
                 let output_columns = projections
                     .iter()
                     .map(|projection| {
-                        projection.alias.clone().unwrap_or_else(|| match &projection.expr {
-                            Some(ScalarExpr::Field(path)) => path.last().cloned().unwrap_or_else(|| "?column?".to_owned()),
-                            Some(ScalarExpr::TimeBucket { .. }) => "time_bucket".to_owned(),
-                            Some(ScalarExpr::Window { alias, .. }) => alias.clone(),
-                            _ => "?column?".to_owned(),
-                        })
+                        projection
+                            .alias
+                            .clone()
+                            .unwrap_or_else(|| match &projection.expr {
+                                Some(ScalarExpr::Field(path)) => path
+                                    .last()
+                                    .cloned()
+                                    .unwrap_or_else(|| "?column?".to_owned()),
+                                Some(ScalarExpr::TimeBucket { .. }) => "time_bucket".to_owned(),
+                                Some(ScalarExpr::Window { alias, .. }) => alias.clone(),
+                                _ => "?column?".to_owned(),
+                            })
                     })
                     .collect::<Vec<_>>();
                 let mut description = describe_scan(&scan, cost);
@@ -2185,7 +2333,11 @@ impl Planner {
                     ));
                 }
                 if !specs.is_empty() {
-                    let names = specs.iter().map(|spec| spec.alias.as_str()).collect::<Vec<_>>().join(", ");
+                    let names = specs
+                        .iter()
+                        .map(|spec| spec.alias.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
                     description = format!("Window({names}) -> {description}");
                 }
                 let vector_kind = if self.vectorized && vector_scan_supported(&scan) {
@@ -2304,13 +2456,8 @@ impl Planner {
                         value: self.scalar(ast, assignment.value)?,
                     });
                 }
-                let returned = self.returning_plan(
-                    ast,
-                    meta.id,
-                    scan.clone(),
-                    filter.clone(),
-                    *returning,
-                )?;
+                let returned =
+                    self.returning_plan(ast, meta.id, scan.clone(), filter.clone(), *returning)?;
                 Ok(PhysicalPlan {
                     description: describe_scan(&scan, cost),
                     cost,
@@ -2389,25 +2536,23 @@ impl Planner {
                     kind: PlanKind::CreateIndex { definition },
                 })
             }
-            K::DropIndex { name, if_exists } => {
-                match self.catalog.get_index(name)? {
-                    Some(_) => Ok(PhysicalPlan {
-                        description: format!("DropIndex({name})"),
-                        cost: trivial_cost(),
-                        kind: PlanKind::DropIndex { name: name.clone() },
-                    }),
-                    None if *if_exists => Ok(PhysicalPlan {
-                        description: format!("DropIndexIfExists({name})"),
-                        cost: trivial_cost(),
-                        kind: PlanKind::Noop {
-                            message: format!("index '{name}' does not exist, skipping"),
-                        },
-                    }),
-                    None => Err(QueryError::NotFound {
-                        message: format!("index '{name}' does not exist"),
-                    }),
-                }
-            }
+            K::DropIndex { name, if_exists } => match self.catalog.get_index(name)? {
+                Some(_) => Ok(PhysicalPlan {
+                    description: format!("DropIndex({name})"),
+                    cost: trivial_cost(),
+                    kind: PlanKind::DropIndex { name: name.clone() },
+                }),
+                None if *if_exists => Ok(PhysicalPlan {
+                    description: format!("DropIndexIfExists({name})"),
+                    cost: trivial_cost(),
+                    kind: PlanKind::Noop {
+                        message: format!("index '{name}' does not exist, skipping"),
+                    },
+                }),
+                None => Err(QueryError::NotFound {
+                    message: format!("index '{name}' does not exist"),
+                }),
+            },
             K::Relate {
                 source_table,
                 source_key,
@@ -2480,9 +2625,12 @@ impl Planner {
                 let mut plans = Vec::new();
                 let items = ast.list(*ctes)?;
                 for cte in items {
-                    let statement = ast.arena.get(cte.query).ok_or_else(|| {
-                        QueryError::Internal { message: "stale CTE statement".into() }
-                    })?;
+                    let statement =
+                        ast.arena
+                            .get(cte.query)
+                            .ok_or_else(|| QueryError::Internal {
+                                message: "stale CTE statement".into(),
+                            })?;
                     let inner_plan = self.plan_kind(ast, &statement.kind)?;
                     let columns = if cte.columns.is_empty() {
                         match &inner_plan.kind {
@@ -2511,12 +2659,20 @@ impl Planner {
                         plan: Box::new(inner_plan),
                     });
                 }
-                let statement = ast.arena.get(*inner).ok_or_else(|| {
-                    QueryError::Internal { message: "stale WITH inner statement".into() }
+                let statement = ast.arena.get(*inner).ok_or_else(|| QueryError::Internal {
+                    message: "stale WITH inner statement".into(),
                 })?;
                 let main = self.plan_kind(ast, &statement.kind)?;
                 Ok(PhysicalPlan {
-                    description: format!("With({}) -> {}", plans.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "), main.description),
+                    description: format!(
+                        "With({}) -> {}",
+                        plans
+                            .iter()
+                            .map(|p| p.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        main.description
+                    ),
                     cost: main.cost,
                     kind: PlanKind::With {
                         ctes: plans,
@@ -2633,7 +2789,9 @@ impl Planner {
     /// so correlated `alias.column` references can be resolved at runtime.
     fn tag_subquery_alias(expr: &mut ScalarExpr, alias: &str) {
         match expr {
-            ScalarExpr::Subquery { outer_alias, value, .. } => {
+            ScalarExpr::Subquery {
+                outer_alias, value, ..
+            } => {
                 if outer_alias.is_none() {
                     *outer_alias = Some(alias.to_owned());
                 }
@@ -2689,7 +2847,11 @@ impl Planner {
             .collect()
     }
 
-    fn projections(&self, ast: &Ast<'_>, list: crate::ast::ListId<AstProjection>) -> Result<Vec<Projection>> {
+    fn projections(
+        &self,
+        ast: &Ast<'_>,
+        list: crate::ast::ListId<AstProjection>,
+    ) -> Result<Vec<Projection>> {
         let mut out = Vec::new();
         for projection in ast.list(list)? {
             out.push(Projection {
@@ -2716,9 +2878,12 @@ impl Planner {
             Expr::RecordId { table, key } => {
                 // Resolve the table name to its persistent numeric id so a
                 // stored link can be dereferenced by `RecordView` later.
-                let meta = self.catalog.get(table)?.ok_or_else(|| QueryError::NotFound {
-                    message: format!("linked table '{table}' does not exist"),
-                })?;
+                let meta = self
+                    .catalog
+                    .get(table)?
+                    .ok_or_else(|| QueryError::NotFound {
+                        message: format!("linked table '{table}' does not exist"),
+                    })?;
                 Ok(ScalarExpr::Const(Value::RecordId(RecordId::new(
                     meta.id,
                     key.as_bytes(),
@@ -2758,7 +2923,11 @@ impl Planner {
                             outer_alias: None,
                         });
                     }
-                    AstExtendedExpr::Case { operand, arms, otherwise } => ExtendedScalar::Case {
+                    AstExtendedExpr::Case {
+                        operand,
+                        arms,
+                        otherwise,
+                    } => ExtendedScalar::Case {
                         operand: match operand {
                             Some(expr) => Some(Box::new(self.scalar(ast, *expr)?)),
                             None => None,
@@ -2785,15 +2954,22 @@ impl Planner {
                         left: Box::new(self.scalar(ast, *left)?),
                         right: Box::new(self.scalar(ast, *right)?),
                     },
-                    AstExtendedExpr::Between { value, low, high, negated } => {
-                        ExtendedScalar::Between {
-                            value: Box::new(self.scalar(ast, *value)?),
-                            low: Box::new(self.scalar(ast, *low)?),
-                            high: Box::new(self.scalar(ast, *high)?),
-                            negated: *negated,
-                        }
-                    }
-                    AstExtendedExpr::InList { value, items, negated } => ExtendedScalar::InList {
+                    AstExtendedExpr::Between {
+                        value,
+                        low,
+                        high,
+                        negated,
+                    } => ExtendedScalar::Between {
+                        value: Box::new(self.scalar(ast, *value)?),
+                        low: Box::new(self.scalar(ast, *low)?),
+                        high: Box::new(self.scalar(ast, *high)?),
+                        negated: *negated,
+                    },
+                    AstExtendedExpr::InList {
+                        value,
+                        items,
+                        negated,
+                    } => ExtendedScalar::InList {
                         value: Box::new(self.scalar(ast, *value)?),
                         items: ast
                             .list(*items)?
@@ -2802,18 +2978,22 @@ impl Planner {
                             .collect::<Result<Vec<_>>>()?,
                         negated: *negated,
                     },
-                    AstExtendedExpr::Like { value, pattern, escape, negated, insensitive } => {
-                        ExtendedScalar::Like {
-                            value: Box::new(self.scalar(ast, *value)?),
-                            pattern: Box::new(self.scalar(ast, *pattern)?),
-                            escape: match escape {
-                                Some(expr) => Some(Box::new(self.scalar(ast, *expr)?)),
-                                None => None,
-                            },
-                            negated: *negated,
-                            insensitive: *insensitive,
-                        }
-                    }
+                    AstExtendedExpr::Like {
+                        value,
+                        pattern,
+                        escape,
+                        negated,
+                        insensitive,
+                    } => ExtendedScalar::Like {
+                        value: Box::new(self.scalar(ast, *value)?),
+                        pattern: Box::new(self.scalar(ast, *pattern)?),
+                        escape: match escape {
+                            Some(expr) => Some(Box::new(self.scalar(ast, *expr)?)),
+                            None => None,
+                        },
+                        negated: *negated,
+                        insensitive: *insensitive,
+                    },
                     AstExtendedExpr::IsNull { value, negated } => ExtendedScalar::IsNull {
                         value: Box::new(self.scalar(ast, *value)?),
                         negated: *negated,
@@ -2844,14 +3024,20 @@ impl Planner {
                 order_by,
                 frame,
             } => {
-                let partitions = ast.list(*partition_by)?
+                let partitions = ast
+                    .list(*partition_by)?
                     .iter()
                     .map(|expr| self.scalar(ast, *expr))
                     .collect::<Result<Vec<_>>>()?;
-                let orders = ast.list(*order_by)?
+                let orders = ast
+                    .list(*order_by)?
                     .iter()
                     .map(|term| {
-                        Ok((self.scalar(ast, term.expr)?, term.descending, term.nulls_first))
+                        Ok((
+                            self.scalar(ast, term.expr)?,
+                            term.descending,
+                            term.nulls_first,
+                        ))
                     })
                     .collect::<Result<Vec<_>>>()?;
                 Ok(ScalarExpr::Window {
@@ -2899,7 +3085,11 @@ impl Planner {
             while index + 1 < source.path.len() {
                 steps.push(GraphTraversalStep {
                     label: source.path[index].clone(),
-                    reverse: source.reverse_flags.get(index / 2).copied().unwrap_or(false),
+                    reverse: source
+                        .reverse_flags
+                        .get(index / 2)
+                        .copied()
+                        .unwrap_or(false),
                     target: Some(source.path[index + 1].clone()),
                 });
                 index += 2;
@@ -2917,7 +3107,8 @@ impl Planner {
         }
         if let Some((field, query)) = filter.and_then(find_matches) {
             if let Some(definition) = definitions.iter().find(|definition| {
-                definition.kind == IndexKind::FullText && definition.columns.iter().any(|name| name == &field)
+                definition.kind == IndexKind::FullText
+                    && definition.columns.iter().any(|name| name == &field)
             }) {
                 return Ok(ScanPlan::FtsBm25Scan {
                     index_name: definition.name.clone(),
@@ -2938,7 +3129,9 @@ impl Planner {
                     k: 10,
                     table_id: meta.id,
                     dims: definition.dims.unwrap_or(values.len() as u32) as usize,
-                    metric: DistanceMetric::from_name(definition.metric.as_deref().unwrap_or("L2"))?,
+                    metric: DistanceMetric::from_name(
+                        definition.metric.as_deref().unwrap_or("L2"),
+                    )?,
                     filter_field: None,
                     filter_value: None,
                 });
@@ -2946,7 +3139,8 @@ impl Planner {
         }
         if let Some((kind, field, value)) = filter.and_then(find_field_predicate) {
             if let Some(definition) = definitions.iter().find(|definition| {
-                definition.kind == IndexKind::Secondary && definition.columns.first() == Some(&field)
+                definition.kind == IndexKind::Secondary
+                    && definition.columns.first() == Some(&field)
             }) {
                 let tuple = vec![value.clone()];
                 if definition.unique && kind == PredicateKind::Equal {
@@ -2998,7 +3192,12 @@ impl Planner {
         Ok(ScanPlan::FullTableScan { prefix })
     }
 
-    fn estimate(&self, scan: &ScanPlan, stats: &TableStats, filter: Option<&ScalarExpr>) -> PlanCost {
+    fn estimate(
+        &self,
+        scan: &ScanPlan,
+        stats: &TableStats,
+        filter: Option<&ScalarExpr>,
+    ) -> PlanCost {
         let total = stats.row_count.max(1) as f64;
         let estimated_rows = match scan {
             ScanPlan::Join { left, .. } => self.estimate(left, stats, filter).estimated_rows * 2.0,
@@ -3011,9 +3210,7 @@ impl Planner {
             ScanPlan::BoundedRangeScan { .. } => {
                 let selectivity = filter
                     .and_then(find_id_predicate)
-                    .and_then(|(kind, value)| {
-                        self.stats.selectivity(stats, "id", kind, value).ok()
-                    })
+                    .and_then(|(kind, value)| self.stats.selectivity(stats, "id", kind, value).ok())
                     .unwrap_or(0.25);
                 (total * selectivity).max(1.0)
             }
@@ -3053,9 +3250,7 @@ fn contains_window(expr: &ScalarExpr) -> bool {
                 || contains_window(ts)
                 || origin.as_ref().is_some_and(|value| contains_window(value))
         }
-        ScalarExpr::Extended(extended) => {
-            extended.descriptor().1.into_iter().any(contains_window)
-        }
+        ScalarExpr::Extended(extended) => extended.descriptor().1.into_iter().any(contains_window),
         ScalarExpr::Subquery { .. } => false,
         _ => false,
     }
@@ -3098,7 +3293,9 @@ fn timestamp_bounds(filter: Option<&ScalarExpr>) -> Option<(String, Option<i64>,
         }
         return Some((field, low, high));
     }
-    let ScalarExpr::Binary { op, left, right } = filter else { return None };
+    let ScalarExpr::Binary { op, left, right } = filter else {
+        return None;
+    };
     let (field, value) = match (&**left, &**right) {
         (ScalarExpr::Field(path), ScalarExpr::Const(value)) => (path.last()?.clone(), value),
         (ScalarExpr::Const(value), ScalarExpr::Field(path)) => (path.last()?.clone(), value),
@@ -3122,7 +3319,10 @@ fn timestamp_bounds(filter: Option<&ScalarExpr>) -> Option<(String, Option<i64>,
 /// Stable output column name for a resolved expression.
 pub fn expr_column(expr: &ScalarExpr) -> String {
     match expr {
-        ScalarExpr::Field(path) => path.last().cloned().unwrap_or_else(|| "?column?".to_owned()),
+        ScalarExpr::Field(path) => path
+            .last()
+            .cloned()
+            .unwrap_or_else(|| "?column?".to_owned()),
         ScalarExpr::SystemFunc(name) => name.clone(),
         ScalarExpr::Cast { type_name, .. } => format!("expr::{type_name}"),
         ScalarExpr::TimeBucket { .. } => "time_bucket".to_owned(),
@@ -3183,7 +3383,11 @@ pub(crate) fn plan_output_columns(plan: &PhysicalPlan) -> Vec<String> {
         PlanKind::SetOp { left, .. } => plan_output_columns(left),
         PlanKind::Window { columns, .. } => columns.clone(),
         PlanKind::VectorWindow { columns_out, .. } => columns_out.clone(),
-        PlanKind::VectorAggregate { group_by, aggregates, .. } => {
+        PlanKind::VectorAggregate {
+            group_by,
+            aggregates,
+            ..
+        } => {
             let mut names = group_by.clone();
             names.extend(aggregates.iter().map(|(_, _, alias)| alias.clone()));
             names
@@ -3251,14 +3455,21 @@ fn collect_field_names(expr: &ScalarExpr, out: &mut Vec<String>) {
                 collect_field_names(child, out);
             }
         }
-        ScalarExpr::Subquery { value: Some(value), .. } => collect_field_names(value, out),
+        ScalarExpr::Subquery {
+            value: Some(value), ..
+        } => collect_field_names(value, out),
         ScalarExpr::TimeBucket { ts, origin, .. } => {
             collect_field_names(ts, out);
             if let Some(origin) = origin {
                 collect_field_names(origin, out);
             }
         }
-        ScalarExpr::Window { arg, partition_by, order_by, .. } => {
+        ScalarExpr::Window {
+            arg,
+            partition_by,
+            order_by,
+            ..
+        } => {
             if let Some(arg) = arg {
                 collect_field_names(arg, out);
             }
@@ -3279,7 +3490,12 @@ type VectorAggregatePlan = (
     Vec<String>,
     Option<VectorPredicate>,
 );
-type VectorWindowPlan = (Vec<String>, Vec<String>, Vec<usize>, Option<VectorPredicate>);
+type VectorWindowPlan = (
+    Vec<String>,
+    Vec<String>,
+    Vec<usize>,
+    Option<VectorPredicate>,
+);
 
 fn vector_scan_supported(scan: &ScanPlan) -> bool {
     matches!(
@@ -3308,9 +3524,14 @@ fn vector_aggregate(
     let predicate = vector_predicate(filter)?;
     let mut bucket = None;
     for name in group_by {
-        if let Some(projection) = projections.iter().find(|projection| projection.alias.as_deref() == Some(name.as_str())) {
+        if let Some(projection) = projections
+            .iter()
+            .find(|projection| projection.alias.as_deref() == Some(name.as_str()))
+        {
             if let Some(ScalarExpr::TimeBucket { width, ts, origin }) = &projection.expr {
-                let ScalarExpr::Field(path) = &**ts else { return None };
+                let ScalarExpr::Field(path) = &**ts else {
+                    return None;
+                };
                 let column = path.last()?.clone();
                 let width = width_nanos(width).ok()?;
                 let origin = match origin {
@@ -3321,7 +3542,12 @@ fn vector_aggregate(
                         _ => return None,
                     },
                 };
-                bucket = Some(VectorBucketSpec { column, alias: name.clone(), width, origin });
+                bucket = Some(VectorBucketSpec {
+                    column,
+                    alias: name.clone(),
+                    width,
+                    origin,
+                });
             }
         }
     }
@@ -3329,9 +3555,14 @@ fn vector_aggregate(
     let mut aggregates = Vec::new();
     for projection in projections {
         if let Some(ScalarExpr::Call { func, arg }) = &projection.expr {
-            let ScalarExpr::Field(path) = &**arg else { return None };
+            let ScalarExpr::Field(path) = &**arg else {
+                return None;
+            };
             let column = path.last()?.clone();
-            let alias = projection.alias.clone().unwrap_or_else(|| format!("{}({column})", func.as_str()));
+            let alias = projection
+                .alias
+                .clone()
+                .unwrap_or_else(|| format!("{}({column})", func.as_str()));
             aggregates.push((*func, column, alias));
         }
     }
@@ -3361,7 +3592,10 @@ fn vector_window(
     let predicate = vector_predicate(filter)?;
     for projection in projections {
         if let Some(expr) = &projection.expr {
-            if !matches!(expr, ScalarExpr::Field(_) | ScalarExpr::Const(_) | ScalarExpr::Window { .. }) {
+            if !matches!(
+                expr,
+                ScalarExpr::Field(_) | ScalarExpr::Const(_) | ScalarExpr::Window { .. }
+            ) {
                 return None;
             }
         }
@@ -3369,10 +3603,16 @@ fn vector_window(
     let base_columns = projections
         .iter()
         .map(|projection| {
-            projection.alias.clone().unwrap_or_else(|| match &projection.expr {
-                Some(ScalarExpr::Field(path)) => path.last().cloned().unwrap_or_else(|| "?column?".to_owned()),
-                _ => "?column?".to_owned(),
-            })
+            projection
+                .alias
+                .clone()
+                .unwrap_or_else(|| match &projection.expr {
+                    Some(ScalarExpr::Field(path)) => path
+                        .last()
+                        .cloned()
+                        .unwrap_or_else(|| "?column?".to_owned()),
+                    _ => "?column?".to_owned(),
+                })
         })
         .collect::<Vec<_>>();
     let spec_columns = specs
@@ -3387,7 +3627,12 @@ fn vector_window(
         .filter(|projection| !matches!(projection.expr, Some(ScalarExpr::Window { .. })))
         .cloned()
         .collect();
-    Some((referenced_fields(&visible, filter), base_columns, spec_columns, predicate))
+    Some((
+        referenced_fields(&visible, filter),
+        base_columns,
+        spec_columns,
+        predicate,
+    ))
 }
 
 /// Returns the fields to materialise when every projected/filtered field is
@@ -3487,9 +3732,7 @@ fn find_vector(expr: &ScalarExpr) -> Option<(String, &Vec<f32>)> {
             }
             None
         }
-        ScalarExpr::Binary { left, right, .. } => {
-            find_vector(left).or_else(|| find_vector(right))
-        }
+        ScalarExpr::Binary { left, right, .. } => find_vector(left).or_else(|| find_vector(right)),
         _ => None,
     }
 }
@@ -3514,12 +3757,18 @@ fn find_id_predicate(expr: &ScalarExpr) -> Option<(PredicateKind, &Value)> {
                 _ => return find_id_predicate(left).or_else(|| find_id_predicate(right)),
             };
             if let (ScalarExpr::Field(path), ScalarExpr::Const(value)) = (&**left, &**right) {
-                if path.last().is_some_and(|name| name == "id" || name == "_id") {
+                if path
+                    .last()
+                    .is_some_and(|name| name == "id" || name == "_id")
+                {
                     return Some((kind, value));
                 }
             }
             if let (ScalarExpr::Const(value), ScalarExpr::Field(path)) = (&**left, &**right) {
-                if path.last().is_some_and(|name| name == "id" || name == "_id") {
+                if path
+                    .last()
+                    .is_some_and(|name| name == "id" || name == "_id")
+                {
                     return Some((kind, value));
                 }
             }
@@ -3553,10 +3802,7 @@ mod tests {
 
     #[test]
     fn scan_names_are_stable() {
-        assert_eq!(
-            ScanPlan::PointGet { key: vec![1] }.name(),
-            "PointGet"
-        );
+        assert_eq!(ScanPlan::PointGet { key: vec![1] }.name(), "PointGet");
         assert_eq!(
             ScanPlan::FullTableScan { prefix: vec![1] }.name(),
             "FullTableScan"

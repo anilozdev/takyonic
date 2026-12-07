@@ -80,11 +80,7 @@ impl TransactionManager {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(id, read_ts);
         }
-        TransactionId {
-            id,
-            read_ts,
-            kind,
-        }
+        TransactionId { id, read_ts, kind }
     }
 
     /// Allocates the next strictly monotonic commit timestamp.
@@ -222,10 +218,7 @@ mod tests {
         let result = TransactionManager::check_conflicts(&commits, &[b"k".to_vec()], stale.read_ts);
         assert!(matches!(
             result,
-            Err(StorageError::WriteConflict {
-                current_ts: 1,
-                ..
-            })
+            Err(StorageError::WriteConflict { current_ts: 1, .. })
         ));
         drop(commits);
         manager.end(writer);

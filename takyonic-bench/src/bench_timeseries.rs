@@ -59,9 +59,7 @@ fn stage<T, E>(name: &'static str, result: std::result::Result<T, E>) -> Result<
 where
     BenchError: From<E>,
 {
-    result.map_err(|error| {
-        BenchError::Context(name.to_owned(), Box::new(BenchError::from(error)))
-    })
+    result.map_err(|error| BenchError::Context(name.to_owned(), Box::new(BenchError::from(error))))
 }
 
 /// Ingests chronological chunks, flushing to a new SSTable after each chunk.
@@ -96,9 +94,8 @@ fn setup(config: &RunConfig) -> Result<(std::path::PathBuf, QueryEngine, Telemet
                     offset + 3,
                     offset + 4
                 ));
-                let nanos = BASE_NANOS
-                    + index as i64 * STEP_NANOS
-                    + rng.below(1000) as i64 * 1_000_000;
+                let nanos =
+                    BASE_NANOS + index as i64 * STEP_NANOS + rng.below(1000) as i64 * 1_000_000;
                 params.push(Value::String(format!("r{index:08}")));
                 params.push(Value::String(format!("dev-{:02}", index % data.devices)));
                 params.push(Value::Timestamp(Timestamp::from_nanos(nanos)));
@@ -176,20 +173,20 @@ fn zone_pruning(
 fn narrow_scan(db: &QueryEngine, data: &Telemetry) -> Result<Measurement> {
     let sql = "SELECT id, device_id, ts FROM telemetry WHERE ts >= $1 AND ts < $2";
     let params = timestamp_params(data);
-    let mut measurement = measure(
-        "zone-map / narrow window scan",
-        data.iterations,
-        || Ok(db.execute_with_params(sql, &params)?),
-    )?;
+    let mut measurement = measure("zone-map / narrow window scan", data.iterations, || {
+        Ok(db.execute_with_params(sql, &params)?)
+    })?;
     let first = data.window_start / STEP_NANOS - BASE_NANOS / STEP_NANOS;
     let start_id = format!("r{first:08}");
     let end_id = format!("r{:08}", first + (data.rows / 10) as i64);
-    let (percent, pruned, read, probe_hits, probe_misses) =
-        zone_pruning(data, &start_id, &end_id)?;
+    let (percent, pruned, read, probe_hits, probe_misses) = zone_pruning(data, &start_id, &end_id)?;
     let cache = db.storage().block_cache_stats()?;
     let storage = db.storage().storage_stats()?;
     measurement = measurement
-        .number("compression_ratio", format!("{:.3}", storage.compression_ratio()))
+        .number(
+            "compression_ratio",
+            format!("{:.3}", storage.compression_ratio()),
+        )
         .number("disk_bytes", storage.disk_bytes)
         .number("zone_skip_pct", format!("{percent:.1}"))
         .number("blocks_pruned", pruned)
@@ -207,16 +204,20 @@ fn downsampling(db: &QueryEngine, data: &Telemetry) -> Result<(Measurement, Meas
                AVG(metric_val) AS avg_v, MIN(metric_val) AS min_v, MAX(metric_val) AS max_v \
                FROM telemetry WHERE ts >= $1 AND ts < $2 GROUP BY device_id, bucket";
     let params = timestamp_params(data);
-    let selective = measure("TIME_BUCKET / downsampling / selective", data.iterations, || {
-        Ok(db.execute_with_params(sql, &params)?)
-    })?;
+    let selective = measure(
+        "TIME_BUCKET / downsampling / selective",
+        data.iterations,
+        || Ok(db.execute_with_params(sql, &params)?),
+    )?;
     let all_params = vec![
         Value::Timestamp(Timestamp::from_nanos(data.history_start)),
         Value::Timestamp(Timestamp::from_nanos(data.history_end)),
     ];
-    let full = measure("TIME_BUCKET / downsampling / full history", data.iterations, || {
-        Ok(db.execute_with_params(sql, &all_params)?)
-    })?;
+    let full = measure(
+        "TIME_BUCKET / downsampling / full history",
+        data.iterations,
+        || Ok(db.execute_with_params(sql, &all_params)?),
+    )?;
     let selective_rate = rows_per_sec(&selective, data.rows / 10);
     let full_rate = rows_per_sec(&full, data.rows);
     Ok((
@@ -240,7 +241,11 @@ fn windows(db: &QueryEngine, data: &Telemetry) -> Result<(Measurement, Measureme
                     RANK() OVER (PARTITION BY device_id ORDER BY metric_val DESC) AS rk, \
                     SUM(metric_val) OVER (PARTITION BY device_id ORDER BY ts) AS running \
                     FROM telemetry";
-    let combined = if data.iterations > 8 { 8 } else { data.iterations };
+    let combined = if data.iterations > 8 {
+        8
+    } else {
+        data.iterations
+    };
     let ranking = measure("window / row_number + rank", combined, || {
         Ok(db.execute(rank_sql)?)
     })?;
@@ -263,18 +268,18 @@ fn windows(db: &QueryEngine, data: &Telemetry) -> Result<(Measurement, Measureme
             .number("partitions", data.devices)
             .number("rows_processed", data.rows)
     };
-    Ok((
-        with_rows(ranking),
-        with_rows(running),
-        with_rows(dense),
-    ))
+    Ok((with_rows(ranking), with_rows(running), with_rows(dense)))
 }
 
 fn sliding(db: &QueryEngine, data: &Telemetry) -> Result<Measurement> {
     let sql = "SELECT id, device_id, ts, AVG(metric_val) OVER (\
                PARTITION BY device_id ORDER BY ts ROWS BETWEEN 4 PRECEDING AND CURRENT ROW) AS moving_avg \
                FROM telemetry";
-    let combined = if data.iterations > 8 { 8 } else { data.iterations };
+    let combined = if data.iterations > 8 {
+        8
+    } else {
+        data.iterations
+    };
     let measurement = measure("window / sliding ROWS frame", combined, || {
         Ok(db.execute(sql)?)
     })?;

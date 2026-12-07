@@ -18,9 +18,7 @@ fn fnv1a(key: &[u8]) -> u64 {
 fn djb2(key: &[u8]) -> u64 {
     let mut hash = 5_381_u64;
     for byte in key {
-        hash = hash
-            .wrapping_mul(33)
-            .wrapping_add(u64::from(*byte));
+        hash = hash.wrapping_mul(33).wrapping_add(u64::from(*byte));
     }
     hash
 }
@@ -133,9 +131,9 @@ impl BloomFilter {
             .checked_mul(8)
             .and_then(|len| len.checked_add(BLOOM_HEADER_SIZE))
             .ok_or(StorageError::CorruptSsTable {
-            path: "bloom filter".to_owned(),
-            reason: "length overflow".to_owned(),
-        })?;
+                path: "bloom filter".to_owned(),
+                reason: "length overflow".to_owned(),
+            })?;
         if bytes.len() != expected {
             return Err(StorageError::CorruptSsTable {
                 path: "bloom filter".to_owned(),
@@ -175,7 +173,10 @@ mod tests {
                 false_positives += 1;
             }
         }
-        assert!(false_positives < 10, "unexpected false positives: {false_positives}");
+        assert!(
+            false_positives < 10,
+            "unexpected false positives: {false_positives}"
+        );
 
         let bytes = filter.to_bytes();
         let decoded = BloomFilter::from_bytes(&bytes)?;

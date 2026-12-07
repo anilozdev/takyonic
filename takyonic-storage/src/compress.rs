@@ -334,7 +334,10 @@ pub fn encode_block_frame_with_savings(
 /// [`CompressionCodec::None`] when compression does not save at least 12.5%.
 ///
 /// Returns the framed bytes and the codec actually used.
-pub fn encode_block_frame(raw: &[u8], requested: CompressionCodec) -> Result<(Vec<u8>, CompressionCodec)> {
+pub fn encode_block_frame(
+    raw: &[u8],
+    requested: CompressionCodec,
+) -> Result<(Vec<u8>, CompressionCodec)> {
     encode_block_frame_with_savings(
         raw,
         requested,
@@ -355,8 +358,8 @@ pub fn decode_block_frame(frame: &[u8]) -> Result<Vec<u8>> {
     if crc32(&frame[..checksum_at]) != read_u32_at(frame, checksum_at) {
         return Err(corruption("block frame CRC32 mismatch"));
     }
-    let codec = CompressionCodec::from_code(frame[0])
-        .ok_or_else(|| corruption("unknown block codec"))?;
+    let codec =
+        CompressionCodec::from_code(frame[0]).ok_or_else(|| corruption("unknown block codec"))?;
     let expected_len = read_u32_at(frame, 1) as usize;
     if expected_len == 0 || expected_len > MAX_BLOCK_BYTES {
         return Err(corruption("invalid uncompressed length"));
@@ -471,7 +474,11 @@ mod tests {
         let mut raw = half.clone();
         raw.extend_from_slice(&half); // one 256-byte back-reference (~50% savings)
         let tight = encode_block_frame_with_savings(&raw, CompressionCodec::Lz4Fast, 9, 10)?;
-        assert_eq!(tight.1, CompressionCodec::None, "90% savings is unattainable");
+        assert_eq!(
+            tight.1,
+            CompressionCodec::None,
+            "90% savings is unattainable"
+        );
         let loose = encode_block_frame_with_savings(&raw, CompressionCodec::Lz4Fast, 1, 100)?;
         assert_eq!(loose.1, CompressionCodec::Lz4Fast);
         assert_eq!(decode_block_frame(&loose.0)?, raw);
@@ -491,7 +498,10 @@ mod tests {
     #[test]
     fn adversarial_streams_return_corruption() {
         let corrupt = |bytes: &[u8], expected: usize| -> bool {
-            matches!(decompress(bytes, expected), Err(StorageError::Corruption { .. }))
+            matches!(
+                decompress(bytes, expected),
+                Err(StorageError::Corruption { .. })
+            )
         };
         // Zero back-reference offset.
         assert!(corrupt(&[0x10, b'a', 0, 0], 20));
@@ -514,7 +524,10 @@ mod tests {
         let raw = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         let (mut frame, _) = encode_block_frame(raw, CompressionCodec::Lz4Fast)?;
         let flip = |frame: &[u8]| -> bool {
-            matches!(decode_block_frame(frame), Err(StorageError::Corruption { .. }))
+            matches!(
+                decode_block_frame(frame),
+                Err(StorageError::Corruption { .. })
+            )
         };
         // Flipped CRC trailer byte.
         let mut bad = frame.clone();

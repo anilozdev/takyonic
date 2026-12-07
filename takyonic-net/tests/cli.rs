@@ -11,7 +11,10 @@ fn version_flags_print_version_and_exit_zero() -> Result<(), Box<dyn Error>> {
             .output()?;
         assert!(output.status.success(), "{flag} failed: {output:?}");
         let text = String::from_utf8(output.stdout)?;
-        assert_eq!(text.trim(), format!("takyonic {}", env!("CARGO_PKG_VERSION")));
+        assert_eq!(
+            text.trim(),
+            format!("takyonic {}", env!("CARGO_PKG_VERSION"))
+        );
     }
     Ok(())
 }

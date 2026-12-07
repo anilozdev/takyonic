@@ -447,9 +447,15 @@ mod tests {
         assert_eq!("fts-tql".parse::<Suite>().expect("suite"), Suite::FtsTql);
         assert_eq!(Suite::Hnsw.as_str(), "hnsw");
         assert!("bogus".parse::<Suite>().is_err());
-        assert_eq!(RunConfig::filtered(true, Suite::Wal).suites, vec![Suite::Wal]);
+        assert_eq!(
+            RunConfig::filtered(true, Suite::Wal).suites,
+            vec![Suite::Wal]
+        );
         assert_eq!(RunConfig::all(false).suites.len(), 5);
-        assert_eq!("timeseries".parse::<Suite>().expect("suite"), Suite::Timeseries);
+        assert_eq!(
+            "timeseries".parse::<Suite>().expect("suite"),
+            Suite::Timeseries
+        );
     }
 
     #[test]
@@ -457,8 +463,7 @@ mod tests {
         let latency = LatencyStats::new().with_elapsed(std::time::Duration::from_secs(1));
         let report = SuiteReport {
             suite: Suite::Wal,
-            measurements: vec![Measurement::new("case \"quoted\"", latency)
-                .number("ratio", 2.5)],
+            measurements: vec![Measurement::new("case \"quoted\"", latency).number("ratio", 2.5)],
         };
         let json = to_json(std::slice::from_ref(&report));
         assert!(json.contains("\"suite\": \"wal\""));

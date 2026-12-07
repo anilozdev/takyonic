@@ -61,10 +61,7 @@ impl Xoshiro256StarStar {
 
     /// Returns the next uniformly distributed `u64`.
     pub fn next_u64(&mut self) -> u64 {
-        let result = self.state[1]
-            .wrapping_mul(5)
-            .rotate_left(7)
-            .wrapping_mul(9);
+        let result = self.state[1].wrapping_mul(5).rotate_left(7).wrapping_mul(9);
         let t = self.state[1] << 17;
         self.state[2] ^= self.state[0];
         self.state[3] ^= self.state[1];
@@ -193,9 +190,7 @@ impl BenchRng {
 
     /// Builds `len` pseudo-random bytes.
     pub fn bytes(&mut self, len: usize) -> Vec<u8> {
-        (0..len)
-            .map(|_| (self.next_u64() & 0xFF) as u8)
-            .collect()
+        (0..len).map(|_| (self.next_u64() & 0xFF) as u8).collect()
     }
 
     /// Builds a synthetic document of Zipfian-distributed vocabulary terms.
@@ -237,9 +232,7 @@ impl BenchRng {
     pub fn cluster_centers(&mut self, count: usize, dims: usize) -> Vec<Vec<f32>> {
         (0..count)
             .map(|_| {
-                let center: Vec<f32> = (0..dims)
-                    .map(|_| self.uniform(-0.5, 0.5) as f32)
-                    .collect();
+                let center: Vec<f32> = (0..dims).map(|_| self.uniform(-0.5, 0.5) as f32).collect();
                 let mut squared = 0.0_f64;
                 for value in &center {
                     squared += f64::from(*value) * f64::from(*value);
@@ -311,6 +304,8 @@ mod tests {
         let left = a.text(&vocabulary, &distribution, 25);
         let right = b.text(&vocabulary, &distribution, 25);
         assert_eq!(left, right);
-        assert!(left.split_whitespace().all(|term| vocabulary.iter().any(|v| v == term)));
+        assert!(left
+            .split_whitespace()
+            .all(|term| vocabulary.iter().any(|v| v == term)));
     }
 }

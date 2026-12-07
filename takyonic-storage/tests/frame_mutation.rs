@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use takyonic_core::Mutator;
 use takyonic_storage::{
-    compress, decode_block_frame, decode_frame, decompress, CompressionCodec, SsTableBuilder,
-    SsTableReader, SnapshotData, WalFrame, WalOp,
+    compress, decode_block_frame, decode_frame, decompress, CompressionCodec, SnapshotData,
+    SsTableBuilder, SsTableReader, WalFrame, WalOp,
 };
 
 static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);

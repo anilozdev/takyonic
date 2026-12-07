@@ -52,17 +52,17 @@ fn encode_and_borrow_decode_through_public_api() -> BoxResult<()> {
 #[test]
 fn record_id_keys_and_vectors_are_deterministic() -> BoxResult<()> {
     let id = RecordId::new(TableId::new(9), b"k");
-    assert_eq!(
-        id.encode_key()?,
-        vec![0, 0, 0, 9, 0, 0, 0, 1, b'k']
-    );
+    assert_eq!(id.encode_key()?, vec![0, 0, 0, 9, 0, 0, 0, 1, b'k']);
 
     let values = [1.0_f32, 2.0, 3.5];
     let mut encoder = RecordEncoder::new();
     encoder.push_vector(&values)?;
     let bytes = encoder.finish()?;
     let view = RecordView::new(&bytes)?;
-    let expected_bytes: Vec<u8> = values.iter().flat_map(|value| value.to_le_bytes()).collect();
+    let expected_bytes: Vec<u8> = values
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect();
     match view.get(0)? {
         FieldValue::Vector(vector) => {
             assert_eq!(vector, VectorRef::new(&expected_bytes, 3));

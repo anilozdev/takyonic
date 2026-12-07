@@ -353,9 +353,12 @@ impl Registers {
 
     fn fresh(&mut self) -> Result<Register> {
         let register = self.next;
-        self.next = self.next.checked_add(1).ok_or_else(|| QueryError::Internal {
-            message: "bytecode register file exhausted".to_owned(),
-        })?;
+        self.next = self
+            .next
+            .checked_add(1)
+            .ok_or_else(|| QueryError::Internal {
+                message: "bytecode register file exhausted".to_owned(),
+            })?;
         Ok(register)
     }
 }
@@ -392,7 +395,15 @@ impl Compiler {
                 *limit,
                 *offset,
             )?,
-            PlanKind::SetOp { left, right, op, all, order_by, limit, offset } => {
+            PlanKind::SetOp {
+                left,
+                right,
+                op,
+                all,
+                order_by,
+                limit,
+                offset,
+            } => {
                 compiler.emit(Op::SetOp {
                     left: Box::new(Compiler::compile(left)?),
                     right: Box::new(Compiler::compile(right)?),
@@ -559,7 +570,9 @@ impl CompilerState {
             message: "bytecode program too long".to_owned(),
         })?;
         match &mut self.code[index] {
-            Op::ScanNext { end_pc, .. } | Op::JumpIfFalse { target: end_pc, .. } => *end_pc = target,
+            Op::ScanNext { end_pc, .. } | Op::JumpIfFalse { target: end_pc, .. } => {
+                *end_pc = target
+            }
             Op::Jump { target: slot } => *slot = target,
             _ => {
                 return Err(QueryError::Internal {
@@ -628,7 +641,12 @@ impl CompilerState {
                 });
                 Ok(out)
             }
-            ScalarExpr::Subquery { plan, kind, value, outer_alias } => {
+            ScalarExpr::Subquery {
+                plan,
+                kind,
+                value,
+                outer_alias,
+            } => {
                 let program = Box::new(Compiler::compile(plan)?);
                 let value = value
                     .as_ref()
@@ -699,18 +717,18 @@ impl CompilerState {
                 Ok(out)
             }
             ScalarExpr::Call { .. } => Err(QueryError::Unsupported {
-                message: "aggregate expressions must be compiled by the aggregation phase".to_owned(),
+                message: "aggregate expressions must be compiled by the aggregation phase"
+                    .to_owned(),
             }),
         }
     }
 
     fn filter(&mut self, filter: Option<&ScalarExpr>, row_reg: Register) -> Result<Option<usize>> {
-        let Some(filter) = filter else { return Ok(None) };
+        let Some(filter) = filter else {
+            return Ok(None);
+        };
         let cond = self.expr(filter, row_reg)?;
-        let jump = self.emit(Op::JumpIfFalse {
-            cond,
-            target: 0,
-        });
+        let jump = self.emit(Op::JumpIfFalse { cond, target: 0 });
         Ok(Some(jump))
     }
 
@@ -759,15 +777,19 @@ impl CompilerState {
             message: "bytecode program too long".to_owned(),
         })?;
         let row_reg = self.regs.fresh()?;
-        let scan_next = self.emit(Op::ScanNext {
-            row_reg,
-            end_pc: 0,
-        });
+        let scan_next = self.emit(Op::ScanNext { row_reg, end_pc: 0 });
         let reject = self.filter(filter, row_reg)?;
         let result_reg = self.regs.fresh()?;
 
-        if group_by.is_empty() && !projections.iter().any(|p| matches!(p.expr, Some(ScalarExpr::Call { .. }))) {
-            if projections.iter().any(|projection| projection.expr.is_none()) {
+        if group_by.is_empty()
+            && !projections
+                .iter()
+                .any(|p| matches!(p.expr, Some(ScalarExpr::Call { .. })))
+        {
+            if projections
+                .iter()
+                .any(|projection| projection.expr.is_none())
+            {
                 if projections.len() != 1 {
                     return Err(QueryError::Unsupported {
                         message: "mixing '*' with explicit projections is not supported".to_owned(),
@@ -782,9 +804,12 @@ impl CompilerState {
                 let mut sources = Vec::new();
                 let mut names = Vec::new();
                 for projection in projections {
-                    let expr = projection.expr.as_ref().ok_or_else(|| QueryError::Internal {
-                        message: "unexpected star projection".to_owned(),
-                    })?;
+                    let expr = projection
+                        .expr
+                        .as_ref()
+                        .ok_or_else(|| QueryError::Internal {
+                            message: "unexpected star projection".to_owned(),
+                        })?;
                     sources.push(self.expr(expr, row_reg)?);
                     names.push(projection.alias.clone().unwrap_or_else(|| expr_label(expr)));
                 }
@@ -807,7 +832,10 @@ impl CompilerState {
                     .filter(|expr| !matches!(expr, ScalarExpr::Field(_)));
                 if let Some(expr) = expression {
                     let value = self.expr(expr, row_reg)?;
-                    self.emit(Op::Copy { from: value, to: out });
+                    self.emit(Op::Copy {
+                        from: value,
+                        to: out,
+                    });
                 } else {
                     self.emit(Op::LoadField {
                         row_reg,
@@ -851,7 +879,11 @@ impl CompilerState {
             self.code[reject] = Op::JumpIfFalse {
                 cond: match self.code[reject] {
                     Op::JumpIfFalse { cond, .. } => cond,
-                    _ => return Err(QueryError::Internal { message: "bad filter instruction".into() }),
+                    _ => {
+                        return Err(QueryError::Internal {
+                            message: "bad filter instruction".into(),
+                        })
+                    }
                 },
                 // A rejected row continues with the next scan row, it does not
                 // terminate the scan.
@@ -902,7 +934,9 @@ impl CompilerState {
             });
         }
         if let Some(having) = having {
-            self.emit(Op::FilterOutput { expr: having.clone() });
+            self.emit(Op::FilterOutput {
+                expr: having.clone(),
+            });
         }
         if distinct {
             self.emit(Op::Distinct);
@@ -978,10 +1012,7 @@ impl CompilerState {
             message: "bytecode program too long".to_owned(),
         })?;
         let row_reg = self.regs.fresh()?;
-        let scan_next = self.emit(Op::ScanNext {
-            row_reg,
-            end_pc: 0,
-        });
+        let scan_next = self.emit(Op::ScanNext { row_reg, end_pc: 0 });
         let reject = self.filter(filter, row_reg)?;
         let key_reg = self.regs.fresh()?;
         self.emit(Op::RowKey {
@@ -1049,7 +1080,10 @@ impl CompilerState {
 
 fn expr_label(expr: &ScalarExpr) -> String {
     match expr {
-        ScalarExpr::Field(path) => path.last().cloned().unwrap_or_else(|| "?column?".to_owned()),
+        ScalarExpr::Field(path) => path
+            .last()
+            .cloned()
+            .unwrap_or_else(|| "?column?".to_owned()),
         ScalarExpr::Const(Value::String(value)) => value.clone(),
         ScalarExpr::Const(value) => format!("{value:?}"),
         ScalarExpr::Binary { op, .. } => op.as_str().to_owned(),
@@ -1068,7 +1102,16 @@ mod tests {
 
     #[test]
     fn program_metadata() {
-        let program = Program::new(vec![Op::LoadConst { value: Value::Int64(1), out: 1 }, Op::Halt], vec!["x".into()]);
+        let program = Program::new(
+            vec![
+                Op::LoadConst {
+                    value: Value::Int64(1),
+                    out: 1,
+                },
+                Op::Halt,
+            ],
+            vec!["x".into()],
+        );
         assert_eq!(program.len(), 2);
         assert!(!program.is_empty());
         assert_eq!(program.columns, vec!["x"]);

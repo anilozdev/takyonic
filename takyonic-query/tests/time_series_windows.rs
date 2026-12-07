@@ -26,7 +26,9 @@ fn rows(result: QueryResult) -> Vec<Vec<Value>> {
 fn setup() -> Result<(PathBuf, QueryEngine), Box<dyn Error>> {
     let dir = temp()?;
     let db = QueryEngine::open(&dir)?;
-    db.execute("CREATE TABLE events FLEXIBLE (id STRING, ts TIMESTAMP, value INT, category STRING)")?;
+    db.execute(
+        "CREATE TABLE events FLEXIBLE (id STRING, ts TIMESTAMP, value INT, category STRING)",
+    )?;
     let data = [
         ("a", -7_000_000_000_i64, 10_i64, "x"),
         ("b", -1_000_000_000, 20, "x"),
@@ -80,7 +82,8 @@ fn time_bucket_aligns_positive_and_pre_epoch_timestamps() -> Result<(), Box<dyn 
     )?);
     assert_eq!(origin.len(), 4);
 
-    let projected = rows(db.execute("SELECT TIME_BUCKET('1 second', ts) AS b FROM events WHERE id = 'a'")?);
+    let projected =
+        rows(db.execute("SELECT TIME_BUCKET('1 second', ts) AS b FROM events WHERE id = 'a'")?);
     match &projected[0][0] {
         Value::Timestamp(value) => assert_eq!(value.as_nanos(), -7_000_000_000),
         other => panic!("expected timestamp, got {other:?}"),
@@ -93,12 +96,11 @@ fn time_bucket_aligns_positive_and_pre_epoch_timestamps() -> Result<(), Box<dyn 
 fn timestamp_predicates_are_pushed_into_the_scan_plan() -> Result<(), Box<dyn Error>> {
     let (dir, db) = setup()?;
     db.execute("CREATE INDEX ix_ts ON events (ts)")?;
-    let explain = db.explain(
-        "SELECT id FROM events WHERE ts >= 0 AND ts < 10000000000",
-    )?;
+    let explain = db.explain("SELECT id FROM events WHERE ts >= 0 AND ts < 10000000000")?;
     assert!(explain.contains("ts_bound="), "explain: {explain}");
     assert!(
-        explain.starts_with("SecondaryIndexScan") || explain.starts_with("IndexOnlyScan")
+        explain.starts_with("SecondaryIndexScan")
+            || explain.starts_with("IndexOnlyScan")
             || explain.starts_with("BoundedRangeScan"),
         "explain: {explain}"
     );
@@ -138,7 +140,8 @@ fn ranking_functions_respect_partitions_ties_and_nulls() -> Result<(), Box<dyn E
     assert_eq!(rank_of("h").1, 4, "RANK leaves a gap after the tie");
     assert_eq!(rank_of("h").2, 3, "DENSE_RANK has no gap");
 
-    let nulls = rows(db.execute("SELECT id, value, RANK() OVER (ORDER BY value) AS rk FROM events")?);
+    let nulls =
+        rows(db.execute("SELECT id, value, RANK() OVER (ORDER BY value) AS rk FROM events")?);
     assert_eq!(nulls.len(), 8);
     std::fs::remove_dir_all(&dir)?;
     Ok(())

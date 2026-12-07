@@ -161,9 +161,18 @@ mod tests {
     #[test]
     fn lru_evicts_the_least_recently_used_block() -> Result<()> {
         let cache = BlockCache::new(32, 2);
-        let first = BlockKey { table_id: 1, offset: 0 };
-        let second = BlockKey { table_id: 1, offset: 16 };
-        let third = BlockKey { table_id: 2, offset: 0 };
+        let first = BlockKey {
+            table_id: 1,
+            offset: 0,
+        };
+        let second = BlockKey {
+            table_id: 1,
+            offset: 16,
+        };
+        let third = BlockKey {
+            table_id: 2,
+            offset: 0,
+        };
         cache.insert(first, vec![1; 16])?;
         cache.insert(second, vec![2; 16])?;
         assert!(cache.get(first)?.is_some());

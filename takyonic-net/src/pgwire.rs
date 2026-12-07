@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use takyonic_query::{Decimal, QueryError, QueryResult, SessionCommand, Timestamp, Transaction, Value};
+use takyonic_query::{
+    Decimal, QueryError, QueryResult, SessionCommand, Timestamp, Transaction, Value,
+};
 
 use crate::embedded::Takyonic;
 use crate::error::{NetError, Result};
@@ -97,25 +99,27 @@ impl PgServer {
         let db = self.db.clone();
         let shutdown = Arc::clone(&self.shutdown);
         let timeout = self.config.timeout;
-        self.worker = Some(thread::Builder::new().name("takyonic-pg".into()).spawn(
-            move || {
-                while !shutdown.load(Ordering::Acquire) {
-                    match listener.accept() {
-                        Ok((stream, _)) => {
-                            let db = db.clone();
-                            let shutdown = Arc::clone(&shutdown);
-                            let _ = thread::Builder::new()
-                                .name("takyonic-pg-client".into())
-                                .spawn(move || serve(stream, db, shutdown, timeout));
+        self.worker = Some(
+            thread::Builder::new()
+                .name("takyonic-pg".into())
+                .spawn(move || {
+                    while !shutdown.load(Ordering::Acquire) {
+                        match listener.accept() {
+                            Ok((stream, _)) => {
+                                let db = db.clone();
+                                let shutdown = Arc::clone(&shutdown);
+                                let _ = thread::Builder::new()
+                                    .name("takyonic-pg-client".into())
+                                    .spawn(move || serve(stream, db, shutdown, timeout));
+                            }
+                            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                                thread::sleep(Duration::from_millis(5));
+                            }
+                            Err(_) => break,
                         }
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(5));
-                        }
-                        Err(_) => break,
                     }
-                }
-            },
-        )?);
+                })?,
+        );
         Ok(())
     }
 
@@ -157,7 +161,9 @@ fn put_i32(out: &mut Vec<u8>, value: i32) {
 
 fn get_i32(bytes: &[u8]) -> Result<i32> {
     if bytes.len() != 4 {
-        return Err(NetError::Pg { message: "invalid length prefix".into() });
+        return Err(NetError::Pg {
+            message: "invalid length prefix".into(),
+        });
     }
     Ok(i32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
 }
@@ -191,7 +197,9 @@ impl<'a> Cursor<'a> {
             .iter()
             .position(|byte| *byte == 0)
             .map(|offset| self.pos + offset)
-            .ok_or_else(|| NetError::Pg { message: "unterminated C-string".into() })?;
+            .ok_or_else(|| NetError::Pg {
+                message: "unterminated C-string".into(),
+            })?;
         let text = String::from_utf8_lossy(&self.bytes[self.pos..end]).into_owned();
         self.pos = end + 1;
         Ok(text)
@@ -224,7 +232,9 @@ impl<'a> Cursor<'a> {
             return Ok(None);
         }
         if len < 0 {
-            return Err(NetError::Pg { message: "negative field length".into() });
+            return Err(NetError::Pg {
+                message: "negative field length".into(),
+            });
         }
         Ok(Some(self.take(len as usize)?))
     }
@@ -237,14 +247,18 @@ impl<'a> Cursor<'a> {
         if self.pos == self.bytes.len() {
             Ok(())
         } else {
-            Err(NetError::Pg { message: "trailing bytes in frontend message".into() })
+            Err(NetError::Pg {
+                message: "trailing bytes in frontend message".into(),
+            })
         }
     }
 }
 
 fn read_exact(stream: &mut TcpStream, len: usize) -> Result<Vec<u8>> {
     if len > MAX_PG_MESSAGE_BYTES {
-        return Err(NetError::Pg { message: "frontend message too long".into() });
+        return Err(NetError::Pg {
+            message: "frontend message too long".into(),
+        });
     }
     let mut out = vec![0_u8; len];
     stream.read_exact(&mut out)?;
@@ -259,13 +273,17 @@ fn startup_ok(stream: &mut TcpStream) -> Result<()> {
     let code = loop {
         let len = get_i32(&read_exact(stream, 4)?)? as usize;
         if !(8..=1024 * 1024).contains(&len) {
-            return Err(NetError::Pg { message: "invalid startup length".into() });
+            return Err(NetError::Pg {
+                message: "invalid startup length".into(),
+            });
         }
         let body = read_exact(stream, len - 4)?;
         let code = get_i32(&body[..4])? as u32;
         if code == PG_SSL_REQUEST || code == PG_GSSENC_REQUEST {
             if len != 8 {
-                return Err(NetError::Pg { message: "invalid encryption request length".into() });
+                return Err(NetError::Pg {
+                    message: "invalid encryption request length".into(),
+                });
             }
             stream.write_all(b"N")?;
             stream.flush()?;
@@ -274,7 +292,9 @@ fn startup_ok(stream: &mut TcpStream) -> Result<()> {
         break code;
     };
     if code != PG_VERSION_3 {
-        return Err(NetError::Pg { message: "unsupported protocol version".into() });
+        return Err(NetError::Pg {
+            message: "unsupported protocol version".into(),
+        });
     }
     let mut auth = Vec::new();
     put_i32(&mut auth, 0);
@@ -317,7 +337,9 @@ fn decimal_from_text(text: &str) -> Result<Decimal> {
     };
     let (integer, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
     if fraction.len() > 18 || integer.is_empty() && fraction.is_empty() {
-        return Err(NetError::Pg { message: "invalid numeric value".into() });
+        return Err(NetError::Pg {
+            message: "invalid numeric value".into(),
+        });
     }
     let mut digits = String::new();
     digits.push_str(integer);
@@ -325,8 +347,9 @@ fn decimal_from_text(text: &str) -> Result<Decimal> {
     let mantissa = digits.parse::<i128>().map_err(|_| NetError::Pg {
         message: "invalid numeric mantissa".into(),
     })? * sign;
-    Decimal::new(mantissa, fraction.len() as u8)
-        .map_err(|error| NetError::Pg { message: error.to_string() })
+    Decimal::new(mantissa, fraction.len() as u8).map_err(|error| NetError::Pg {
+        message: error.to_string(),
+    })
 }
 
 fn decimal_digits(value: &Decimal) -> (i128, u8) {
@@ -352,7 +375,13 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> Option<i64> {
     }
     let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
     let days_in_month = match month {
-        2 => if leap { 29 } else { 28 },
+        2 => {
+            if leap {
+                29
+            } else {
+                28
+            }
+        }
         4 | 6 | 9 | 11 => 30,
         _ => 31,
     };
@@ -365,7 +394,9 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> Option<i64> {
     let shifted_month = month + if month > 2 { -3 } else { 9 };
     let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era.checked_mul(146_097)?.checked_add(day_of_era)?.checked_sub(719_468)
+    era.checked_mul(146_097)?
+        .checked_add(day_of_era)?
+        .checked_sub(719_468)
 }
 
 /// Parses PostgreSQL/ISO-8601 timestamp text (the format libpq-based drivers
@@ -401,7 +432,11 @@ fn timestamp_text_to_nanos(text: &str) -> Option<i64> {
     if rest.as_bytes().get(position) == Some(&b'.') {
         position += 1;
         let start = position;
-        while rest.as_bytes().get(position).is_some_and(|byte| byte.is_ascii_digit()) {
+        while rest
+            .as_bytes()
+            .get(position)
+            .is_some_and(|byte| byte.is_ascii_digit())
+        {
             position += 1;
         }
         if position == start {
@@ -423,7 +458,10 @@ fn timestamp_text_to_nanos(text: &str) -> Option<i64> {
             _ => return None,
         };
         let (hours, minutes) = if let Some(colon) = body.find(':') {
-            (body.get(..colon)?.parse::<i64>().ok()?, body.get(colon + 1..)?.parse::<i64>().ok()?)
+            (
+                body.get(..colon)?.parse::<i64>().ok()?,
+                body.get(colon + 1..)?.parse::<i64>().ok()?,
+            )
         } else if body.len() == 4 {
             (body.get(..2)?.parse().ok()?, body.get(2..)?.parse().ok()?)
         } else if body.len() == 2 {
@@ -434,12 +472,19 @@ fn timestamp_text_to_nanos(text: &str) -> Option<i64> {
         if hours > 23 || minutes > 59 {
             return None;
         }
-        sign * (hours.checked_mul(3_600)?.checked_add(minutes.checked_mul(60)?)?)
+        sign * (hours
+            .checked_mul(3_600)?
+            .checked_add(minutes.checked_mul(60)?)?)
     };
 
     let days = days_from_civil(year, month, day)?;
-    let seconds = days.checked_mul(86_400)?
-        .checked_add(hour.checked_mul(3_600)?.checked_add(minute.checked_mul(60)?)?.checked_add(second)?)?
+    let seconds = days
+        .checked_mul(86_400)?
+        .checked_add(
+            hour.checked_mul(3_600)?
+                .checked_add(minute.checked_mul(60)?)?
+                .checked_add(second)?,
+        )?
         .checked_sub(offset_seconds)?;
     seconds.checked_mul(1_000_000_000)?.checked_add(fraction)
 }
@@ -452,18 +497,26 @@ fn text_to_value(bytes: &[u8], oid: i32) -> Result<Value> {
         return match text.to_ascii_lowercase().as_str() {
             "t" | "true" | "1" => Ok(Value::Bool(true)),
             "f" | "false" | "0" => Ok(Value::Bool(false)),
-            _ => Err(NetError::Pg { message: "invalid boolean parameter".into() }),
+            _ => Err(NetError::Pg {
+                message: "invalid boolean parameter".into(),
+            }),
         };
     }
     if matches!(oid, OID_INT2 | OID_INT4 | OID_INT8) {
-        return text.parse::<i64>()
+        return text
+            .parse::<i64>()
             .map(Value::Int64)
-            .map_err(|_| NetError::Pg { message: "invalid integer parameter".into() });
+            .map_err(|_| NetError::Pg {
+                message: "invalid integer parameter".into(),
+            });
     }
     if matches!(oid, OID_FLOAT4 | OID_FLOAT8) {
-        return text.parse::<f64>()
+        return text
+            .parse::<f64>()
             .map(Value::Float64)
-            .map_err(|_| NetError::Pg { message: "invalid float parameter".into() });
+            .map_err(|_| NetError::Pg {
+                message: "invalid float parameter".into(),
+            });
     }
     if oid == OID_NUMERIC {
         return decimal_from_text(text).map(Value::Decimal);
@@ -471,7 +524,9 @@ fn text_to_value(bytes: &[u8], oid: i32) -> Result<Value> {
     if matches!(oid, OID_TIMESTAMP | OID_TIMESTAMPTZ) {
         return timestamp_text_to_nanos(text)
             .map(|nanos| Value::Timestamp(Timestamp::from_nanos(nanos)))
-            .ok_or_else(|| NetError::Pg { message: "invalid timestamp parameter".into() });
+            .ok_or_else(|| NetError::Pg {
+                message: "invalid timestamp parameter".into(),
+            });
     }
     if oid == OID_BYTEA {
         return Ok(Value::Bytes(bytes.to_vec()));
@@ -505,30 +560,42 @@ fn decode_param(bytes: &[u8], oid: i32, format: i16) -> Result<Value> {
         };
     }
     if format != 1 {
-        return Err(NetError::Pg { message: "unsupported parameter format".into() });
+        return Err(NetError::Pg {
+            message: "unsupported parameter format".into(),
+        });
     }
     match oid {
         0 => Ok(infer_text(bytes)),
         OID_BOOL => match bytes.first() {
             Some(1) => Ok(Value::Bool(true)),
             Some(0) => Ok(Value::Bool(false)),
-            _ => Err(NetError::Pg { message: "invalid binary boolean".into() }),
+            _ => Err(NetError::Pg {
+                message: "invalid binary boolean".into(),
+            }),
         },
         OID_INT2 => {
             if bytes.len() != 2 {
-                return Err(NetError::Pg { message: "invalid binary int2".into() });
+                return Err(NetError::Pg {
+                    message: "invalid binary int2".into(),
+                });
             }
             Ok(Value::Int64(i16::from_be_bytes([bytes[0], bytes[1]]) as i64))
         }
         OID_INT4 => {
             if bytes.len() != 4 {
-                return Err(NetError::Pg { message: "invalid binary int4".into() });
+                return Err(NetError::Pg {
+                    message: "invalid binary int4".into(),
+                });
             }
-            Ok(Value::Int64(i32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as i64))
+            Ok(Value::Int64(
+                i32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as i64,
+            ))
         }
         OID_INT8 => {
             if bytes.len() != 8 {
-                return Err(NetError::Pg { message: "invalid binary int8".into() });
+                return Err(NetError::Pg {
+                    message: "invalid binary int8".into(),
+                });
             }
             Ok(Value::Int64(i64::from_be_bytes([
                 bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
@@ -536,25 +603,31 @@ fn decode_param(bytes: &[u8], oid: i32, format: i16) -> Result<Value> {
         }
         OID_FLOAT4 => {
             if bytes.len() != 4 {
-                return Err(NetError::Pg { message: "invalid binary float4".into() });
+                return Err(NetError::Pg {
+                    message: "invalid binary float4".into(),
+                });
             }
-            Ok(Value::Float64(f32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as f64))
+            Ok(Value::Float64(
+                f32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as f64,
+            ))
         }
         OID_FLOAT8 => {
             if bytes.len() != 8 {
-                return Err(NetError::Pg { message: "invalid binary float8".into() });
+                return Err(NetError::Pg {
+                    message: "invalid binary float8".into(),
+                });
             }
             Ok(Value::Float64(f64::from_be_bytes([
                 bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
             ])))
         }
-        OID_TEXT | OID_VARCHAR => Ok(Value::String(
-            String::from_utf8_lossy(bytes).into_owned(),
-        )),
+        OID_TEXT | OID_VARCHAR => Ok(Value::String(String::from_utf8_lossy(bytes).into_owned())),
         OID_BYTEA => Ok(Value::Bytes(bytes.to_vec())),
         OID_TIMESTAMP | OID_TIMESTAMPTZ => {
             if bytes.len() != 8 {
-                return Err(NetError::Pg { message: "invalid binary timestamp".into() });
+                return Err(NetError::Pg {
+                    message: "invalid binary timestamp".into(),
+                });
             }
             let micros = i64::from_be_bytes([
                 bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
@@ -562,7 +635,9 @@ fn decode_param(bytes: &[u8], oid: i32, format: i16) -> Result<Value> {
             let nanos = micros
                 .checked_mul(1000)
                 .and_then(|value| value.checked_add(PG_EPOCH_NANOS))
-                .ok_or_else(|| NetError::Pg { message: "timestamp overflow".into() })?;
+                .ok_or_else(|| NetError::Pg {
+                    message: "timestamp overflow".into(),
+                })?;
             Ok(Value::Timestamp(Timestamp::from_nanos(nanos)))
         }
         OID_NUMERIC => decode_binary_numeric(bytes),
@@ -574,7 +649,9 @@ fn decode_param(bytes: &[u8], oid: i32, format: i16) -> Result<Value> {
 
 fn decode_binary_numeric(bytes: &[u8]) -> Result<Value> {
     if bytes.len() < 8 {
-        return Err(NetError::Pg { message: "short binary numeric".into() });
+        return Err(NetError::Pg {
+            message: "short binary numeric".into(),
+        });
     }
     let mut cursor = Cursor::new(bytes);
     let count = cursor.i16()?;
@@ -582,7 +659,9 @@ fn decode_binary_numeric(bytes: &[u8]) -> Result<Value> {
     let sign = cursor.i16()?;
     let scale = cursor.i16()?;
     if count < 0 || !(0..=18).contains(&scale) {
-        return Err(NetError::Pg { message: "invalid binary numeric header".into() });
+        return Err(NetError::Pg {
+            message: "invalid binary numeric header".into(),
+        });
     }
     let mut total = 0.0_f64;
     for index in 0..count as i32 {
@@ -614,7 +693,11 @@ fn value_to_text(value: &Value) -> String {
         ),
         Value::Vector(values) => format!(
             "[{}]",
-            values.iter().map(ToString::to_string).collect::<Vec<_>>().join(",")
+            values
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
         ),
         Value::Decimal(value) => decimal_text(value),
     }
@@ -647,17 +730,25 @@ fn value_to_binary(value: &Value, oid: i32) -> Result<Vec<u8>> {
     match value {
         Value::Bool(flag) => {
             if oid != OID_BOOL {
-                return Err(NetError::Pg { message: "boolean result OID mismatch".into() });
+                return Err(NetError::Pg {
+                    message: "boolean result OID mismatch".into(),
+                });
             }
             out.push(u8::from(*flag));
         }
         Value::Int64(number) => match oid {
-            OID_INT2 => put_i16(&mut out, i16::try_from(*number).map_err(|_| NetError::Pg {
-                message: "int2 result overflow".into(),
-            })?),
-            OID_INT4 => put_i32(&mut out, i32::try_from(*number).map_err(|_| NetError::Pg {
-                message: "int4 result overflow".into(),
-            })?),
+            OID_INT2 => put_i16(
+                &mut out,
+                i16::try_from(*number).map_err(|_| NetError::Pg {
+                    message: "int2 result overflow".into(),
+                })?,
+            ),
+            OID_INT4 => put_i32(
+                &mut out,
+                i32::try_from(*number).map_err(|_| NetError::Pg {
+                    message: "int4 result overflow".into(),
+                })?,
+            ),
             _ => out.extend_from_slice(&number.to_be_bytes()),
         },
         Value::Float64(number) => match oid {
@@ -673,7 +764,9 @@ fn value_to_binary(value: &Value, oid: i32) -> Result<Vec<u8>> {
                 .as_nanos()
                 .checked_sub(PG_EPOCH_NANOS)
                 .and_then(|value| value.checked_div(1000))
-                .ok_or_else(|| NetError::Pg { message: "timestamp overflow".into() })?;
+                .ok_or_else(|| NetError::Pg {
+                    message: "timestamp overflow".into(),
+                })?;
             out.extend_from_slice(&micros.to_be_bytes());
         }
         Value::Decimal(decimal) => out.extend_from_slice(&encode_binary_numeric(decimal)?),
@@ -690,7 +783,12 @@ fn encode_binary_numeric(decimal: &Decimal) -> Result<Vec<u8>> {
     let mut groups: Vec<i16> = padded
         .as_bytes()
         .chunks(4)
-        .map(|chunk| std::str::from_utf8(chunk).unwrap_or("0").parse::<i16>().unwrap_or(0))
+        .map(|chunk| {
+            std::str::from_utf8(chunk)
+                .unwrap_or("0")
+                .parse::<i16>()
+                .unwrap_or(0)
+        })
         .collect();
     while groups.first() == Some(&0) && groups.len() > 1 {
         groups.remove(0);
@@ -1053,7 +1151,11 @@ fn execute_statement(
                     rows: vec![vec![Value::String(value)]],
                 })
             }
-            SessionCommand::SetTransaction { isolation, read_only, session_default } => {
+            SessionCommand::SetTransaction {
+                isolation,
+                read_only,
+                session_default,
+            } => {
                 if let Some(level) = isolation {
                     let value = level.as_str().to_owned();
                     if session_default {
@@ -1062,7 +1164,9 @@ fn execute_statement(
                     if session.transaction.is_some() {
                         session.isolation = level.as_str().to_owned();
                     }
-                    session.settings.insert("transaction_isolation".to_owned(), value);
+                    session
+                        .settings
+                        .insert("transaction_isolation".to_owned(), value);
                 }
                 if let Some(only) = read_only {
                     if session_default {
@@ -1074,7 +1178,10 @@ fn execute_statement(
                 }
                 Ok(QueryResult::Message("SET".to_owned()))
             }
-            SessionCommand::Begin { isolation, read_only } => {
+            SessionCommand::Begin {
+                isolation,
+                read_only,
+            } => {
                 if session.transaction.is_none() {
                     let level = isolation
                         .map(|level| level.as_str().to_owned())
@@ -1121,7 +1228,9 @@ fn execute_statement(
             }
             // Takyonic pins one MVCC snapshot per session, so libpq savepoints
             // are accepted but do not create nested transaction boundaries.
-            SessionCommand::Savepoint { name } => Ok(QueryResult::Message(format!("SAVEPOINT {name}"))),
+            SessionCommand::Savepoint { name } => {
+                Ok(QueryResult::Message(format!("SAVEPOINT {name}")))
+            }
             SessionCommand::ReleaseSavepoint { name } => {
                 Ok(QueryResult::Message(format!("RELEASE {name}")))
             }
@@ -1167,9 +1276,9 @@ fn handle_simple_query(sql: &str, db: &Takyonic, session: &mut PgSession) -> Res
             ));
             Ok(out)
         }
-        Ok(QueryResult::Affected(affected)) => {
-            Ok(command_complete_tag(&db.engine().command_tag(sql, affected)))
-        }
+        Ok(QueryResult::Affected(affected)) => Ok(command_complete_tag(
+            &db.engine().command_tag(sql, affected),
+        )),
         Ok(result) => Ok(command_complete(&result)),
         Err(error) => Ok(error_response_for(&error)),
     }
@@ -1184,7 +1293,6 @@ pub fn decode_frontend_message(
     db: &Takyonic,
     session: &mut PgSession,
 ) -> Result<Vec<u8>> {
-
     match tag {
         b'Q' => {
             let sql = String::from_utf8_lossy(&body[..body.len().saturating_sub(1)]);
@@ -1240,14 +1348,18 @@ fn max_parameter(sql: &str) -> Result<usize> {
                 end += 1;
             }
             if end == start {
-                return Err(NetError::Pg { message: "expected parameter index after '$'".into() });
+                return Err(NetError::Pg {
+                    message: "expected parameter index after '$'".into(),
+                });
             }
             let text = std::str::from_utf8(&bytes[start..end]).unwrap_or("0");
             let value = text.parse::<usize>().map_err(|_| NetError::Pg {
                 message: "invalid parameter index".into(),
             })?;
             if value == 0 {
-                return Err(NetError::Pg { message: "parameter indices start at 1".into() });
+                return Err(NetError::Pg {
+                    message: "parameter indices start at 1".into(),
+                });
             }
             max = max.max(value);
             index = end;
@@ -1268,7 +1380,9 @@ fn handle_parse(body: &[u8], db: &Takyonic, session: &mut PgSession) -> Result<V
     let sql = cursor.cstring()?;
     let count = cursor.i16()?;
     if count < 0 {
-        return Err(NetError::Pg { message: "negative parameter count".into() });
+        return Err(NetError::Pg {
+            message: "negative parameter count".into(),
+        });
     }
     let mut oids = Vec::with_capacity(count as usize);
     for _ in 0..count {
@@ -1278,7 +1392,9 @@ fn handle_parse(body: &[u8], db: &Takyonic, session: &mut PgSession) -> Result<V
 
     let expected = max_parameter(&sql)?;
     if !oids.is_empty() && oids.len() < expected {
-        return Err(NetError::Pg { message: "not enough declared parameter types".into() });
+        return Err(NetError::Pg {
+            message: "not enough declared parameter types".into(),
+        });
     }
     // `Parse` must not validate parameter *values* — they are only known at
     // `Bind`. Describing with placeholder NULLs would reject, for example, an
@@ -1314,7 +1430,9 @@ fn format_for(formats: &[i16], index: usize) -> i16 {
 fn read_format_codes(cursor: &mut Cursor<'_>) -> Result<Vec<i16>> {
     let count = cursor.i16()?;
     if count < 0 {
-        return Err(NetError::Pg { message: "negative format code count".into() });
+        return Err(NetError::Pg {
+            message: "negative format code count".into(),
+        });
     }
     let mut formats = Vec::with_capacity(count as usize);
     for _ in 0..count {
@@ -1330,7 +1448,9 @@ fn handle_bind(body: &[u8], db: &Takyonic, session: &mut PgSession) -> Result<Ve
     let param_formats = read_format_codes(&mut cursor)?;
     let count = cursor.i16()?;
     if count < 0 {
-        return Err(NetError::Pg { message: "negative parameter count".into() });
+        return Err(NetError::Pg {
+            message: "negative parameter count".into(),
+        });
     }
     let mut raw_params = Vec::with_capacity(count as usize);
     for _ in 0..count {
@@ -1339,9 +1459,13 @@ fn handle_bind(body: &[u8], db: &Takyonic, session: &mut PgSession) -> Result<Ve
     let result_formats = read_format_codes(&mut cursor)?;
     cursor.finish()?;
 
-    let statement = session.statements.get(&statement_name).ok_or_else(|| NetError::Pg {
-        message: format!("prepared statement '{statement_name}' does not exist"),
-    })?.clone();
+    let statement = session
+        .statements
+        .get(&statement_name)
+        .ok_or_else(|| NetError::Pg {
+            message: format!("prepared statement '{statement_name}' does not exist"),
+        })?
+        .clone();
     let expected = max_parameter(&statement.sql)?;
     if raw_params.len() != expected {
         return Err(NetError::Pg {
@@ -1359,7 +1483,10 @@ fn handle_bind(body: &[u8], db: &Takyonic, session: &mut PgSession) -> Result<Ve
         };
         params.push(value);
     }
-    let values: Vec<Value> = params.iter().map(|value| value.clone().unwrap_or(Value::Null)).collect();
+    let values: Vec<Value> = params
+        .iter()
+        .map(|value| value.clone().unwrap_or(Value::Null))
+        .collect();
     let result = execute_statement(&statement.sql, &values, db, session)?;
     let (columns, rows, tag) = match result {
         QueryResult::Rows { columns, rows } => {
@@ -1390,10 +1517,7 @@ fn handle_bind(body: &[u8], db: &Takyonic, session: &mut PgSession) -> Result<Ve
     Ok(message(b'2', b""))
 }
 
-fn handle_describe(
-    body: &[u8],
-    session: &PgSession,
-) -> Result<Vec<u8>> {
+fn handle_describe(body: &[u8], session: &PgSession) -> Result<Vec<u8>> {
     let mut cursor = Cursor::new(body);
     let kind = cursor.byte()?;
     let name = cursor.cstring()?;
@@ -1405,9 +1529,7 @@ fn handle_describe(
                 message: format!("prepared statement '{name}' does not exist"),
             })?;
             let oids: Vec<i32> = (0..max_parameter(&statement.sql)?)
-                .map(|index| {
-                    statement.param_oids.get(index).copied().unwrap_or(OID_TEXT)
-                })
+                .map(|index| statement.param_oids.get(index).copied().unwrap_or(OID_TEXT))
                 .collect();
             out.extend_from_slice(&parameter_description(&oids));
             if statement.columns.is_empty() {
@@ -1446,7 +1568,9 @@ fn handle_execute(body: &[u8], session: &mut PgSession) -> Result<Vec<u8>> {
     let max_rows = cursor.i32()?;
     cursor.finish()?;
     if max_rows < 0 {
-        return Err(NetError::Pg { message: "negative max_rows".into() });
+        return Err(NetError::Pg {
+            message: "negative max_rows".into(),
+        });
     }
     let portal = session.portals.get_mut(&name).ok_or_else(|| NetError::Pg {
         message: format!("portal '{name}' does not exist"),
@@ -1555,7 +1679,10 @@ fn serve(mut stream: TcpStream, db: Takyonic, shutdown: Arc<AtomicBool>, timeout
             Err(error) => fail(&mut stream, &mut session, &error),
         };
         if tag == b'S' || tag == b'H' {
-            if outcome.and_then(|()| stream.flush().map_err(NetError::from)).is_err() {
+            if outcome
+                .and_then(|()| stream.flush().map_err(NetError::from))
+                .is_err()
+            {
                 break;
             }
         } else if outcome.is_err() {
@@ -1587,7 +1714,10 @@ mod tests {
 
     #[test]
     fn positional_parameter_scanning() {
-        assert_eq!(max_parameter("SELECT $1, $2 WHERE id = $3").expect("scan"), 3);
+        assert_eq!(
+            max_parameter("SELECT $1, $2 WHERE id = $3").expect("scan"),
+            3
+        );
         assert_eq!(max_parameter("SELECT '$1'").expect("scan"), 0);
         assert!(max_parameter("SELECT $0").is_err());
         assert!(max_parameter("SELECT $").is_err());
@@ -1611,19 +1741,28 @@ mod tests {
             assert_eq!(decode_param(&binary, oid, 1)?, value);
         }
         assert_eq!(decode_param(b"7", 0, 0)?, Value::Int64(7));
-        assert_eq!(decode_param(b"hello", 0, 0)?, Value::String("hello".to_owned()));
+        assert_eq!(
+            decode_param(b"hello", 0, 0)?,
+            Value::String("hello".to_owned())
+        );
         Ok(())
     }
 
     #[test]
     fn timestamp_text_parameters_follow_postgres_format() -> Result<()> {
         assert_eq!(timestamp_text_to_nanos("1970-01-01 00:00:00"), Some(0));
-        assert_eq!(timestamp_text_to_nanos("2000-01-01T00:00:00Z"), Some(PG_EPOCH_NANOS));
+        assert_eq!(
+            timestamp_text_to_nanos("2000-01-01T00:00:00Z"),
+            Some(PG_EPOCH_NANOS)
+        );
         assert_eq!(
             timestamp_text_to_nanos("2000-01-01T00:00:00.123456+01:00"),
             Some(PG_EPOCH_NANOS + 123_456_000 - 3_600_000_000_000)
         );
-        assert_eq!(timestamp_text_to_nanos("2024-02-29T00:00:00.9"), Some(1_709_164_800_000_000_000 + 900_000_000));
+        assert_eq!(
+            timestamp_text_to_nanos("2024-02-29T00:00:00.9"),
+            Some(1_709_164_800_000_000_000 + 900_000_000)
+        );
         assert_eq!(timestamp_text_to_nanos("12345"), Some(12_345)); // legacy raw nanos
         for invalid in [
             "not-a-date",
@@ -1633,7 +1772,11 @@ mod tests {
             "2026-01-01",
             "2026-01-01T00:00:00+99:00",
         ] {
-            assert_eq!(timestamp_text_to_nanos(invalid), None, "accepted invalid timestamp {invalid}");
+            assert_eq!(
+                timestamp_text_to_nanos(invalid),
+                None,
+                "accepted invalid timestamp {invalid}"
+            );
         }
         assert_eq!(
             decode_param(b"2000-01-01T00:00:00Z", OID_TIMESTAMP, 0)?,
@@ -1645,7 +1788,10 @@ mod tests {
     #[test]
     fn format_codes_and_complete_tags() {
         let mut cursor = Cursor::new(&[0, 1, 0, 0]);
-        assert_eq!(format_for(&read_format_codes(&mut cursor).expect("codes"), 0), 0);
+        assert_eq!(
+            format_for(&read_format_codes(&mut cursor).expect("codes"), 0),
+            0
+        );
         let suspended = message(b's', b"");
         assert_eq!(suspended[0], b's');
         let complete = command_complete_tag("SELECT 2");

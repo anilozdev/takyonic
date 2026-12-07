@@ -80,7 +80,10 @@ impl LatencyStats {
         if self.samples.is_empty() {
             0.0
         } else {
-            self.samples.iter().map(|value| u128::from(*value)).sum::<u128>() as f64
+            self.samples
+                .iter()
+                .map(|value| u128::from(*value))
+                .sum::<u128>() as f64
                 / self.samples.len() as f64
         }
     }

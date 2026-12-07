@@ -20,7 +20,10 @@ static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn temp_dir(label: &str) -> PathBuf {
     let id = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("takyonic-phase5-{label}-{}-{id}", std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+        "takyonic-phase5-{label}-{}-{id}",
+        std::process::id()
+    ));
     let _ = std::fs::create_dir_all(&path);
     path
 }
@@ -51,7 +54,10 @@ fn embedded_crud_graph_fts_and_vector_across_restart() -> BoxResult<()> {
 
     let db = Takyonic::open(&dir)?;
     assert_eq!(db.query("SELECT name FROM users WHERE id = 'b'")?.len(), 1);
-    assert_eq!(db.query("SELECT id FROM users WHERE name = 'Alice'")?[0].as_str("id"), Some("a"));
+    assert_eq!(
+        db.query("SELECT id FROM users WHERE name = 'Alice'")?[0].as_str("id"),
+        Some("a")
+    );
     assert_eq!(
         ids(db.query("SELECT id FROM users:a->follows->users->follows->users")?),
         vec!["c"]
@@ -101,18 +107,20 @@ fn binary_tcp_concurrent_clients_malformed_frames_and_shutdown() -> BoxResult<()
 
     let mut handles = Vec::new();
     for index in 0..4_u32 {
-        handles.push(thread::spawn(move || -> std::result::Result<Vec<String>, String> {
-            let mut client = TcpClient::connect(address).map_err(|error| error.to_string())?;
-            client.ping().map_err(|error| error.to_string())?;
-            let id = format!("client-{index}");
-            client
-                .execute(&format!("INSERT INTO t (id, n) VALUES ('{id}', {index})"))
-                .map_err(|error| error.to_string())?;
-            let rows = client
-                .query(&format!("SELECT id FROM t WHERE id = '{id}'"))
-                .map_err(|error| error.to_string())?;
-            Ok(ids(rows))
-        }));
+        handles.push(thread::spawn(
+            move || -> std::result::Result<Vec<String>, String> {
+                let mut client = TcpClient::connect(address).map_err(|error| error.to_string())?;
+                client.ping().map_err(|error| error.to_string())?;
+                let id = format!("client-{index}");
+                client
+                    .execute(&format!("INSERT INTO t (id, n) VALUES ('{id}', {index})"))
+                    .map_err(|error| error.to_string())?;
+                let rows = client
+                    .query(&format!("SELECT id FROM t WHERE id = '{id}'"))
+                    .map_err(|error| error.to_string())?;
+                Ok(ids(rows))
+            },
+        ));
     }
     for handle in handles {
         let result = handle.join().map_err(|_| "client thread panicked")??;
@@ -200,7 +208,9 @@ fn postgresql_wire_handshake_and_simple_query() -> BoxResult<()> {
         match tag {
             b'D' => {
                 data_rows += 1;
-                assert!(body.windows(1).any(|window| window == b"a" || window == b"b"));
+                assert!(body
+                    .windows(1)
+                    .any(|window| window == b"a" || window == b"b"));
             }
             b'C' => {
                 assert!(body.starts_with(b"SELECT 2"));
@@ -227,8 +237,11 @@ fn cluster_routes_keys_to_stable_shards() -> BoxResult<()> {
     let dir = temp_dir("cluster");
     let cluster = Cluster::open(&dir, 3)?;
     let owner = cluster.owner("alice");
-    let definitions = cluster.execute_all("CREATE TABLE users FLEXIBLE (id STRING, name STRING)")?;
-    assert!(definitions.iter().all(|result| matches!(result, QueryResult::Message(_))));
+    let definitions =
+        cluster.execute_all("CREATE TABLE users FLEXIBLE (id STRING, name STRING)")?;
+    assert!(definitions
+        .iter()
+        .all(|result| matches!(result, QueryResult::Message(_))));
     cluster.execute("INSERT INTO users (id, name) VALUES ('alice', 'A')")?;
     let rows = cluster.query("SELECT name FROM users WHERE id = 'alice'")?;
     assert_eq!(rows.len(), 1);

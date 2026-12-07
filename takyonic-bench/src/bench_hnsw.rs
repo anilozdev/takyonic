@@ -74,11 +74,12 @@ fn generate_dataset(config: &RunConfig) -> Result<Dataset> {
 fn generate_queries(dataset: &Dataset, config: &RunConfig) -> Vec<Vec<f32>> {
     let count = if config.quick { 8 } else { 48 };
     let mut rng = BenchRng::new(0x5155_4552);
-    let dims = dataset.vectors.first().map_or(0, |(_, vector)| vector.len());
+    let dims = dataset
+        .vectors
+        .first()
+        .map_or(0, |(_, vector)| vector.len());
     (0..count)
-        .map(|index| {
-            rng.unit_vector(dims, &dataset.centers[index % dataset.centers.len()], 0.3)
-        })
+        .map(|index| rng.unit_vector(dims, &dataset.centers[index % dataset.centers.len()], 0.3))
         .collect()
 }
 
@@ -101,26 +102,28 @@ fn run_unfiltered(
     k: usize,
 ) -> Result<Vec<crate::Measurement>> {
     let table_id = TableId::new(1);
-    let dims = dataset.vectors.first().map_or(0, |(_, vector)| vector.len());
+    let dims = dataset
+        .vectors
+        .first()
+        .map_or(0, |(_, vector)| vector.len());
     let mut measurements = Vec::new();
     for ef_search in [16_usize, 64, 128] {
         let tx = engine.begin_read_only();
-        let mut index = VectorIndex::new(
-            table_id,
-            1,
-            dims,
-            DistanceMetric::Cosine,
-            16,
-            64,
-            ef_search,
-        );
+        let mut index =
+            VectorIndex::new(table_id, 1, dims, DistanceMetric::Cosine, 16, 64, ef_search);
         index.load(&tx)?;
         let mut latencies = LatencyStats::new();
         let mut total_recall = 0.0_f64;
         let started = Instant::now();
         let allow_all = |_key: &[u8]| true;
         for query in queries {
-            let truth = exact_top_k(query, k, &dataset.vectors, &allow_all, DistanceMetric::Cosine)?;
+            let truth = exact_top_k(
+                query,
+                k,
+                &dataset.vectors,
+                &allow_all,
+                DistanceMetric::Cosine,
+            )?;
             let search_started = Instant::now();
             let hits = black_box(index.search(query, k, &allow_all)?);
             latencies.record_duration(search_started.elapsed());
@@ -147,7 +150,10 @@ fn run_filtered(
     k: usize,
 ) -> Result<Vec<crate::Measurement>> {
     let table_id = TableId::new(1);
-    let dims = dataset.vectors.first().map_or(0, |(_, vector)| vector.len());
+    let dims = dataset
+        .vectors
+        .first()
+        .map_or(0, |(_, vector)| vector.len());
     let tx = engine.begin_read_only();
     let mut index = VectorIndex::new(table_id, 1, dims, DistanceMetric::Cosine, 16, 64, 64);
     index.load(&tx)?;
@@ -196,21 +202,17 @@ pub fn run(config: &RunConfig) -> Result<SuiteReport> {
     let dataset = generate_dataset(config)?;
     let queries = generate_queries(&dataset, config);
     let k = 10;
-    let dims = dataset.vectors.first().map_or(0, |(_, vector)| vector.len());
+    let dims = dataset
+        .vectors
+        .first()
+        .map_or(0, |(_, vector)| vector.len());
     let dir = temp_dir("hnsw")?;
     let engine = StorageEngine::open(&dir)?;
     let mut measurements = Vec::new();
 
     {
-        let mut index = VectorIndex::new(
-            TableId::new(1),
-            1,
-            dims,
-            DistanceMetric::Cosine,
-            16,
-            64,
-            64,
-        );
+        let mut index =
+            VectorIndex::new(TableId::new(1), 1, dims, DistanceMetric::Cosine, 16, 64, 64);
         let mut tx = engine.begin_read_write();
         index.load(&tx)?;
         let mut latencies = LatencyStats::new();
