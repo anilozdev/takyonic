@@ -256,21 +256,35 @@ PostgreSQL compatibility corpus passing in full. Waves 1–4 are complete and th
 | 4 | Boundaries, multi-joins, windows/parity, DML stress | +351 |
 | **Total** | **Simple + Extended Query, vectorized + row VM parity** | **522** |
 
-### Post-release real-client verification
+### Real-client verification (included in the re-pointed `v1.0.0` tag)
 
-* [x] Live release server (`--features simd`) exercised with real external clients:
-  `psql (PostgreSQL) 17.12` (15/15 Simple Query checks) and `psycopg 3.3.9`
-  with bundled libpq (14/14 Extended Query checks) on non-default ports.
-* [x] Driver handshake fixes: `SSLRequest`/`GSSENCRequest` answered with a
-  single `N` byte instead of an `ErrorResponse`.
-* [x] Parameter fix: text-format OID `1114`/`1184` timestamps parsed from
-  PostgreSQL/ISO-8601 calendar text, with legacy raw nanoseconds retained.
-* [x] Result-shape fix: `EXPLAIN` emits `QUERY PLAN` rows so driver
-  `fetchall()` calls succeed.
-* [x] SQL semantics fixes: `GROUP BY`/`HAVING` over CTEs, derived tables and
-  virtual catalogs; hidden `OVER (...)` keys decoded without leaking into the
-  result in either executor.
-* [x] MVCC fix: committed tombstones mask older SSTable versions in prefix and
-  bounded range scans, making `DELETE`/`TRUNCATE` durable across flushes.
-* [x] Regression tests added for each fix; default and `simd` check, clippy,
-  test, and `cargo tree` verification re-run after the fixes.
+The fixes from `d9b3b48` are part of the released `v1.0.0` tree; the annotated
+tag points at the tip of `main`.
+
+* [x] Live release server (`--features simd`) exercised with real external
+  clients on non-default ports: `psql (PostgreSQL) 17.12` passed **15/15**
+  Simple Query checks (identity, `SHOW`, `SET client_encoding`, catalog joins,
+  `information_schema.columns`, rollback/commit, UPSERT `RETURNING`,
+  `EXPLAIN TIME_BUCKET`, window queries) and `psycopg 3.3.9` with bundled
+  libpq passed **14/14** Extended Query checks (parameterized UPSERT
+  `RETURNING`, SQLSTATE `25006`, CTE + `TIME_BUCKET` analytics, concurrent
+  `40001` serialization failure).
+* [x] `pgwire.rs` answers `SSLRequest` (80877103) and `GSSENCRequest`
+  (80877104) with a single bare `N` byte — standard libpq plain-text
+  negotiation — instead of an `ErrorResponse`.
+* [x] Text-format OID `1114` (`timestamp`) / `1184` (`timestamptz`) parameters
+  parse PostgreSQL / ISO-8601 calendar text with timezone offsets and
+  fractional seconds; binary microseconds and legacy raw nanoseconds remain
+  supported.
+* [x] `EXPLAIN` emits a standard `QUERY PLAN` row set (`RowDescription` +
+  `DataRow`) so driver `fetchall()` calls succeed.
+* [x] `GROUP BY`/`HAVING` execute over CTEs, derived tables and virtual catalog
+  scans; hidden `PARTITION BY`/`ORDER BY` window keys are decoded and dropped
+  before projection via `Op::ProjectOutput`, preserving row/vectorized parity.
+* [x] `collect_bounded` retains committed tombstones during version resolution
+  so `DELETE`/`TRUNCATE` rows cannot reappear from earlier SSTable levels.
+* [x] Regression tests added for each fix. Final verification in both default
+  and `simd` configurations: `cargo check --workspace`, `cargo clippy
+  --workspace --all-targets -- -D warnings`, and `cargo tree --workspace` exit
+  `0`; `cargo test --workspace` reports **256 passed** (default) and
+  **257 passed** (`--features simd`).

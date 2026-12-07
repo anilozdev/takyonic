@@ -17,9 +17,12 @@ indexes, and embedded, TCP and PostgreSQL wire access.
   the opt-in `simd` feature isolates intrinsics in one module under `deny`.
 - **Deterministic errors:** no `.unwrap()` / `.expect()` in library code;
   strict `missing_docs` and `clippy::all` lints pass with `-D warnings`.
-- **Verified:** `cargo check`, `cargo clippy --workspace --all-targets --
-  -D warnings` and `cargo test --workspace` (250 default / 251 `simd` tests)
-  exit `0` in both configurations.
+- **Verified:** `cargo check --workspace`, `cargo clippy --workspace
+  --all-targets -- -D warnings`, and `cargo test --workspace` (**256 passed**
+  default / **257 passed** `--features simd`) exit `0` in both configurations.
+  Real external clients were verified against the release server:
+  `psql (PostgreSQL) 17.12` Simple Query **15/15** and `psycopg 3.3.9`
+  Extended Query **14/14** checks passed.
 
 ## Architectural highlights
 
@@ -88,13 +91,45 @@ Full five-suite tables, configuration and scalar-vs-SIMD deltas are in
 | Area | Support |
 | :--- | :--- |
 | Wire protocol | Simple Query and Extended Query (`Parse`/`Bind`/`Describe`/`Execute`/`Sync`, portals, pipelined recovery) |
-| Handshake | `PostgreSQL 16.0 (Takyonic 1.0.0)`, `takyonic-1.0.0` ParameterStatus, OIDs 16/17/20/21/23/25/700/701/1043/1114/1184/1700 |
+| Handshake | `PostgreSQL 16.0 (Takyonic 1.0.0)`, `takyonic-1.0.0` ParameterStatus, OIDs 16/17/20/21/23/25/700/701/1043/1114/1184/1700; bare `N` reply to `SSLRequest`/`GSSENCRequest` for libpq plain-text negotiation |
+| Parameters | Text-format OIDs `1114` (`timestamp`) / `1184` (`timestamptz`) accept PostgreSQL / ISO-8601 text with timezone offsets and fractional seconds |
 | Transactions | `BEGIN`/`START TRANSACTION`/`COMMIT`/`ROLLBACK`, isolation levels, `READ ONLY|WRITE`, ReadyForQuery `I`/`T`/`E`, disconnect rollback |
 | SQLSTATEs | `40001` serialization failure, `25006` read-only violation, `42000` generic |
-| SQL | joins, CTEs, derived tables, subqueries, set operations, `DISTINCT`, window functions, `TIME_BUCKET`, three-valued logic, casts, virtual catalogs |
+| SQL | joins, CTEs, derived tables, subqueries, set operations, `DISTINCT`, window functions, `TIME_BUCKET`, three-valued logic, casts, virtual catalogs, `GROUP BY`/`HAVING` over CTEs/derived tables/virtual catalogs, hidden `OVER` keys |
+| EXPLAIN | standard `QUERY PLAN` row set (`RowDescription` + `DataRow`) for driver `fetchall()` |
 | DML | `RETURNING`, `ON CONFLICT DO NOTHING / DO UPDATE`, `TRUNCATE`, `ALTER TABLE` |
 | Isolation | G0/G1/P2/P3/P4 prevented; G2-item permitted (Snapshot Isolation); Hermitage + 8-client transfer stress |
 | `.slt` corpus | 522 assertions per wire mode (1,044 total), plus 308 vectorized-vs-row parity assertions |
+| Live clients | `psql 17.12` Simple Query 15/15; `psycopg 3.3.9` Extended Query 14/14 |
+
+## Real PostgreSQL client compatibility
+
+The `d9b3b48` fixes are part of this tag (the annotated `v1.0.0` tag is
+re-pointed to the tip of `main`). They were found by exercising a release
+server with real libpq-based clients rather than the in-repo test client:
+
+- `pgwire.rs` answers `SSLRequest` and `GSSENCRequest` with a single bare `N`
+  byte, implementing standard plain-text negotiation so `psql`, `psycopg` and
+  JDBC no longer abort during the SSL exchange.
+- Text timestamp parameters for OIDs `1114` / `1184` parse PostgreSQL /
+  ISO-8601 calendar text with timezone offsets and fractional seconds; binary
+  microseconds and legacy raw nanoseconds remain supported.
+- `EXPLAIN` emits a standard `QUERY PLAN` result set, so drivers can fetch the
+  plan through `RowDescription` + `DataRow` instead of seeing only a command tag.
+- `GROUP BY` / `HAVING` execute over CTEs, derived tables and virtual catalog
+  scans. Window `PARTITION BY` / `ORDER BY` keys absent from the SELECT list
+  are decoded as hidden columns and dropped by `Op::ProjectOutput` before
+  projection, preserving row/vectorized parity.
+- `collect_bounded` retains committed tombstones during version resolution,
+  preventing deleted or truncated rows from reappearing across SSTable levels.
+
+Verified live on non-default ports: `psql (PostgreSQL) 17.12` passed 15/15
+Simple Query checks (identity, `SHOW`, `SET client_encoding`, catalog joins,
+`information_schema.columns`, rollback/commit, `ON CONFLICT DO UPDATE
+RETURNING`, `EXPLAIN TIME_BUCKET`, window queries); `psycopg 3.3.9` with
+bundled libpq passed 14/14 Extended Query checks (parameterized UPSERT
+`RETURNING`, SQLSTATE `25006`, CTE + `TIME_BUCKET` analytics, concurrent
+`40001` serialization failure).
 
 See `CHANGELOG.md` for the complete capability inventory and `Roadmap.md` for
 the Wave 0–4 readiness checklist.

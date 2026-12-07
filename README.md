@@ -5,12 +5,15 @@ zone-map SSTables, TQL with a cost-based optimizer and bytecode VM, unified
 secondary/graph/HNSW/BM25 indexes, embedded + TCP + PostgreSQL wire access,
 and deterministic Raft clustering.
 
-The workspace manifests declare `1.0.0`, but that is **not** a final release
-sign-off: PostgreSQL compatibility is validated in test waves. Waves 1–4
-(expressions, subqueries/set operations, transaction modes/isolation, and the
-exhaustive 522-assertion corpus with vectorized-vs-row parity) are complete;
-the `v1.0.0` readiness checklist is closed. See `Roadmap.md`,
-[`CHANGELOG.md`](CHANGELOG.md) and [`RELEASE_NOTES_v1.0.0.md`](RELEASE_NOTES_v1.0.0.md).
+The workspace manifests declare `1.0.0` and the annotated `v1.0.0` tag points
+at the released tree, including the real-client compatibility fixes from
+`d9b3b48`. Waves 1–4 (expressions, subqueries/set operations, transaction
+modes/isolation, and the exhaustive 522-assertion corpus with vectorized-vs-row
+parity) are complete, and live external clients passed: `psql (PostgreSQL)
+17.12` Simple Query 15/15 and `psycopg 3.3.9` Extended Query 14/14. Final
+verification is **256 passed** by default and **257 passed** with
+`--features simd`. See `Roadmap.md`, [`CHANGELOG.md`](CHANGELOG.md) and
+[`RELEASE_NOTES_v1.0.0.md`](RELEASE_NOTES_v1.0.0.md).
 
 ## Build and test
 
@@ -115,6 +118,13 @@ Handshake functions `version()` (reports `PostgreSQL 16.0 (Takyonic 1.0.0)`),
 `FROM`, so driver version sniffing succeeds. `SET SESSION/LOCAL`, `SET NAMES`,
 and `SHOW` are supported with per-connection overrides in the wire session.
 
+Real libpq clients are supported at the handshake: `SSLRequest` and
+`GSSENCRequest` probes receive a bare `N` byte, selecting standard plain-text
+negotiation. Text-format timestamp parameters (OID `1114` / `1184`) accept
+PostgreSQL / ISO-8601 text with timezone offsets and fractional seconds.
+`EXPLAIN` returns a standard `QUERY PLAN` row set (`RowDescription` plus
+`DataRow`s), so `cursor.fetchall()` works in drivers.
+
 DML supports `RETURNING` (`*`, column lists, aliases, and computed expressions):
 `INSERT ... RETURNING *`, `UPDATE ... RETURNING id, age AS new_age`, and
 `DELETE ... RETURNING id` return rows in both Simple Query and Extended Query;
@@ -125,7 +135,11 @@ Relational SQL is supported over both persisted tables and virtual catalogs:
 chained `INNER JOIN` / `LEFT [OUTER] JOIN` with `ON` predicates, table aliases
 and qualified columns (`c.relname`, `n.nspname`), `WITH` CTEs (including chained
 CTEs and CTE-to-table joins), and `INSERT ... ON CONFLICT (...) DO NOTHING |
-DO UPDATE SET ... [WHERE ...]` with `EXCLUDED.*` and `RETURNING`.
+DO UPDATE SET ... [WHERE ...]` with `EXCLUDED.*` and `RETURNING`. `GROUP BY`
+and `HAVING` also execute over CTEs, derived tables and virtual catalog scans.
+Window `PARTITION BY` / `ORDER BY` keys that are absent from the SELECT list
+are decoded as hidden columns and removed by `Op::ProjectOutput` before
+projection, so row and vectorized executors return identical result shapes.
 
 ```sql
 SELECT c.relname, n.nspname FROM pg_catalog.pg_class c
@@ -252,9 +266,15 @@ wire rows).
 | 3 | `BEGIN` modes, SQLSTATE `40001`/`25006`, Hermitage SI | ✅ |
 | 4 | 522-assertion corpus, vectorized/row parity, `v1.0.0` sign-off | ✅ |
 
-Final verification: `cargo check`, `cargo clippy --all-targets -- -D warnings`,
-`cargo test --workspace` (default and `simd`) and `cargo tree --workspace`
-(only the six local crates, zero third-party dependencies) all exit `0`.
+Final verification: `cargo check --workspace`, `cargo clippy --workspace
+--all-targets -- -D warnings`, `cargo test --workspace` (**256 passed** by
+default, **257 passed** with `--features simd`) and `cargo tree --workspace`
+(only the six local crates, zero third-party dependencies) all exit `0`. The
+same tree was verified live with `psql (PostgreSQL) 17.12` (15/15 Simple Query
+checks) and `psycopg 3.3.9` with bundled libpq (14/14 Extended Query checks)
+against a release server on non-default ports. Deletes and `TRUNCATE` remain
+durable across SSTable levels because `collect_bounded` preserves committed
+tombstones during version resolution.
 
 ## TQL examples
 

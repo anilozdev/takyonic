@@ -5,29 +5,10 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Fixed — real PostgreSQL client verification
-- `SSLRequest` and `GSSENCRequest` startup probes are answered with a bare `N`
-  byte; libpq-based clients (`psql`, `psycopg`, JDBC) previously aborted the
-  handshake because an `ErrorResponse` was sent during the SSL exchange.
-- Text-format timestamp parameters (OID `1114`/`1184`) now parse PostgreSQL /
-  ISO-8601 text such as `2026-12-07T12:34:56.123456+01:00` as well as the
-  legacy raw-nanosecond integer form.
-- `EXPLAIN` now emits a one-column `QUERY PLAN` result set instead of only a
-  `CommandComplete`, so `cursor.fetchall()` works in real drivers.
-- `GROUP BY` and `HAVING` are honoured for CTE, derived-table and virtual
-  catalog sources instead of being silently discarded.
-- Window `PARTITION BY` / `ORDER BY` keys that are not in the SELECT list are
-  decoded as hidden columns and removed from the final result, so ranking is
-  correct without extra output columns in both row and vectorized executors.
-
-### Fixed — storage
-- Committed tombstones are retained during version resolution in prefix and
-  bounded range scans, so deletes and `TRUNCATE` no longer resurrect older
-  versions from earlier SSTables.
-
 ## [1.0.0] - 2026-12-07
+
+This tag includes the real-client compatibility fixes from `d9b3b48`; every
+item below is part of the released `v1.0.0` tree.
 
 First stable release of the Takyonic hybrid database engine: six pure-`std`
 crates (`takyonic-core`, `takyonic-storage`, `takyonic-index`, `takyonic-query`,
@@ -62,6 +43,9 @@ crates (`takyonic-core`, `takyonic-storage`, `takyonic-index`, `takyonic-query`,
   `DROP COLUMN [IF EXISTS]`, `RENAME COLUMN`, `RENAME TO`) with lazy defaults in
   `_sys/catalog/default/` for historical rows and in-transaction field-name
   rewriting for rename/drop.
+- Committed tombstones are preserved by version resolution in
+  `collect_bounded`, so `DELETE` and `TRUNCATE` no longer resurrect older
+  versions from earlier SSTable levels in prefix or bounded range scans.
 
 ### Added — Multi-Model Indexing (`takyonic-index`)
 
@@ -97,6 +81,12 @@ crates (`takyonic-core`, `takyonic-storage`, `takyonic-index`, `takyonic-query`,
   functions, chained `::type` casts and full SQL three-valued `NULL` logic.
 - Virtual `pg_catalog` and `information_schema` relations synthesized from the
   live catalog (never persisted as duplicate rows).
+- `GROUP BY` and `HAVING` are executed over CTEs, derived tables and virtual
+  catalog scans instead of being silently discarded.
+- `PARTITION BY` / `ORDER BY` window keys that are not in the SELECT list are
+  decoded as hidden columns and dropped before projection via
+  `Op::ProjectOutput`, so ranking is correct without extra output columns in
+  both the row and vectorized executors.
 
 ### Added — Networking, Consensus & Compatibility (`takyonic-net`)
 
@@ -107,9 +97,17 @@ crates (`takyonic-core`, `takyonic-storage`, `takyonic-index`, `takyonic-query`,
 - PostgreSQL v3 `pgwire` Simple & Extended Query: `Parse`/`Bind`/`Describe`/
   `Execute`/`Sync`, parameter OIDs, NULLs, portals and `PortalSuspended`,
   pipelined error recovery, `PostgreSQL 16.0 (Takyonic 1.0.0)` handshake and
-  `takyonic-1.0.0` ParameterStatus. `SSLRequest`/`GSSENCRequest` probes are
-  declined with a single `N` byte so libpq-based clients (`psql`, `psycopg`)
-  complete the handshake.
+  `takyonic-1.0.0` ParameterStatus. `SSLRequest` (80877103) and
+  `GSSENCRequest` (80877104) startup probes are answered with a bare `N` byte
+  for standard libpq plain-text negotiation, so `psql`, `psycopg` and JDBC
+  complete the handshake instead of failing during the SSL exchange.
+- Text-format timestamp parameters for OID `1114` (`timestamp`) and `1184`
+  (`timestamptz`) parse PostgreSQL / ISO-8601 text with timezone offsets and
+  fractional seconds (plus the legacy raw-nanosecond integer form), matching
+  what real drivers send in `Bind` messages.
+- `EXPLAIN` returns a standard `QUERY PLAN` row set (`RowDescription` plus
+  `DataRow`s) instead of only a `CommandComplete`, so driver `cursor.fetchall()`
+  calls consume plans cleanly.
 - Explicit session transactions (`BEGIN`/`START TRANSACTION`/`COMMIT`/
   `ROLLBACK`) with `ISOLATION LEVEL` and `READ ONLY|WRITE` modes, `I`/`T`/`E`
   ReadyForQuery status, disconnect rollback, SQLSTATE `40001`
@@ -135,7 +133,14 @@ crates (`takyonic-core`, `takyonic-storage`, `takyonic-index`, `takyonic-query`,
 - `takyonic-bench`: five deterministic suites (`wal`, `mvcc`, `hnsw`, `fts-tql`,
   `timeseries`) with `default / --features simd` release tables, JSON output
   and `--quick` CI mode.
-- Full verification: `cargo check`, `cargo clippy --workspace --all-targets --
-  -D warnings` and `cargo test --workspace` (250 default / 251 `simd` tests)
-  pass in both configurations; `cargo tree --workspace` lists only the six
-  local crates with zero third-party dependencies.
+- Full verification: `cargo check --workspace`, `cargo clippy --workspace
+  --all-targets -- -D warnings`, and `cargo test --workspace` (**256 passed**
+  default / **257 passed** `--features simd`) pass in both configurations;
+  `cargo tree --workspace` lists only the six local crates with zero
+  third-party dependencies.
+- Live external client verification against a release server (`--features
+  simd`, non-default ports): `psql (PostgreSQL) 17.12` Simple Query **15/15**
+  checks passed and `psycopg 3.3.9` (bundled libpq) Extended Query **14/14**
+  checks passed, including handshake, identity, catalog introspection,
+  transactions, UPSERT `RETURNING`, `EXPLAIN TIME_BUCKET`, windows, SQLSTATEs
+  `25006`/`40001`, and CTE analytics.

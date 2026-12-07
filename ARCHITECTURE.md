@@ -231,6 +231,12 @@ bounds and pass them to `MemTable::range_scan` (ordered `BTreeMap::range`, early
 break at the upper bound) and `SsTableReader::range_scan`; they no longer walk
 every stored key before filtering.
 
+Version resolution in `collect_bounded` retains committed tombstones: a newer
+delete must mask older versions still living in other memtables or SSTables.
+Only after the winning version per key is selected do
+`Transaction::prefix_scan`/`range_scan` drop tombstone entries. Without this,
+`DELETE` and `TRUNCATE` rows resurrected from earlier SSTable levels.
+
 #### Zero-copy borrowed lookups
 
 ```text
@@ -655,7 +661,11 @@ unqualified names are rejected with `QueryError::Semantic` by `resolve_column`.
 `WITH` CTEs are planned into `PlanKind::With { ctes, inner }`. Each CTE is
 executed in declaration order and materialised into a `VirtualRows` relation
 visible to later CTEs and the main query, including inside `JOIN`. Optional
-CTE column lists rename the emitted columns.
+CTE column lists rename the emitted columns. `GROUP BY` and `HAVING` are
+honoured for CTE, derived-table (`ScanPlan::Subquery`) and virtual catalog
+(`ScanPlan::VirtualRows`) sources; the planner passes the parsed grouping keys
+and post-aggregate predicate to `PlanKind::Select` for those sources instead
+of discarding them.
 
 `ON CONFLICT (cols)` validates targets against `id` or a declared UNIQUE
 index. Existing rows are located by primary key or by scanning the table for
@@ -853,6 +863,13 @@ explicit `ROWS BETWEEN` offsets clamped to the partition; all are linear per
 partition. Window functions are rejected in `WHERE` and `GROUP BY` with
 structured semantic errors.
 
+`PARTITION BY` / `ORDER BY` keys and window arguments that are absent from the
+SELECT list are appended as hidden input projections so both executors decode
+real values. The row plan then drops them with `Op::ProjectOutput` immediately
+after `Op::WindowEval`; the vectorized plan projects them away in
+`window_table` before `finish_rows` sorts. Both paths emit exactly the declared
+output columns, preserving row/vectorized parity.
+
 #### 128-row columnar analytical batches
 
 Supported analytical `SELECT`s bypass the per-row register loop and execute
@@ -956,7 +973,8 @@ ReadFieldZeroCopy   decode one named field directly from RecordView
 LoadField           follow a dotted path, dereferencing RecordId links
 EvalUnary / EvalBinOp / EvalExtended / EvalSubquery / EvalCast / RowKey
 Jump / JumpIfFalse / Filter
-Project / ProjectStar / Aggregate / FilterOutput / Distinct / SetOp / Sort / Limit
+Project / ProjectStar / Aggregate / FilterOutput / ProjectOutput / Distinct
+SetOp / Sort / Limit
 InsertRow / UpdateRow / DeleteRow
 Emit / Halt
 ```
@@ -1327,6 +1345,19 @@ transaction modes / `SHOW transaction_isolation`, and Wave 4 boundaries,
 multi-joins, windows and DML stress — 522 assertions per mode, all passing.
 The analytical file is additionally replayed against both executors in both
 wire modes (77 × 4 parity assertions, identical wire rows).
+
+#### Live external client verification
+
+The released `v1.0.0` tree (commit `d9b3b48`) was also exercised with real
+libpq-based clients against a release server built with `--features simd` on
+non-default ports: `psql (PostgreSQL) 17.12` passed **15/15** Simple Query
+checks and `psycopg 3.3.9` (bundled libpq) passed **14/14** Extended Query
+checks. Those runs drove the handshake fixes (bare `N` for `SSLRequest` /
+`GSSENCRequest`), ISO-8601 timestamp parameters, `EXPLAIN QUERY PLAN` result
+rows, CTE `GROUP BY` analytics, hidden window keys, and durable deletes.
+Final workspace verification: `cargo check --workspace`, clippy `-D warnings`,
+and `cargo tree --workspace` exit `0`, with `cargo test --workspace` reporting
+**256 passed** by default and **257 passed** with `--features simd`.
 
 ---
 
