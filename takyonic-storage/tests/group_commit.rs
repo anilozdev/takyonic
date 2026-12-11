@@ -61,7 +61,31 @@ fn hysteresis_keeps_single_thread_latency_low_after_concurrent_load(
         "concurrency should arm hysteresis: {hot:?}"
     );
 
-    // A lone writer drains the streak, then bypasses the window entirely.
+    // A lone writer drains the streak (it is armed to 8 commits), then
+    // bypasses the coalescing window entirely.
+    for index in 0..16_u32 {
+        let mut tx = engine.begin_read_write();
+        tx.put(format!("drain:{index}").into_bytes(), vec![index as u8])?;
+        tx.commit()?;
+    }
+    let drained = engine.group_commit_stats()?;
+    assert_eq!(
+        drained.concurrency_streak, 0,
+        "lone writer should drain the hysteresis streak: {drained:?}"
+    );
+
+    // Raw fsync latency varies widely between CI runners and disks, so the
+    // latency bound is expressed relative to a measured fsync baseline.
+    let probe_path = dir.join("fsync-probe");
+    let mut probe = fs::File::create(&probe_path)?;
+    let probe_started = Instant::now();
+    for _ in 0..8 {
+        probe.write_all(&[0_u8])?;
+        probe.sync_all()?;
+    }
+    let baseline = probe_started.elapsed().as_secs_f64() / 8.0;
+    let limit = (2.0 * baseline + 0.002).max(0.002);
+
     let started = Instant::now();
     for index in 0..32_u32 {
         let mut tx = engine.begin_read_write();
@@ -70,8 +94,9 @@ fn hysteresis_keeps_single_thread_latency_low_after_concurrent_load(
     }
     let average = started.elapsed().as_secs_f64() / 32.0;
     assert!(
-        average < 0.002,
-        "single-writer commit averaged {average:.6}s; expected sub-2ms"
+        average < limit,
+        "single-writer commit averaged {average:.6}s; expected below {limit:.6}s \
+         (fsync baseline {baseline:.6}s)"
     );
     let cold = engine.group_commit_stats()?;
     assert!(
