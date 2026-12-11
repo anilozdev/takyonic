@@ -134,7 +134,9 @@ pub struct EngineStats {
 #[derive(Debug, Default)]
 struct EngineState {
     active: MemTable,
-    immutable: Vec<MemTable>,
+    /// Frozen MemTables being written to an SSTable. They stay readable until
+    /// the SSTable that replaces them is installed.
+    immutable: Vec<Arc<MemTable>>,
     tables: Vec<Arc<SsTableReader>>,
 }
 
@@ -196,6 +198,11 @@ struct EngineInner {
     manager: TransactionManager,
     state: Mutex<EngineState>,
     flush_lock: Mutex<()>,
+    /// Serializes whole commit batches (conflict check, WAL append + sync,
+    /// MemTable apply, timestamp publication). Without it a second leader can
+    /// publish a newer commit timestamp before an older batch's versions are
+    /// visible, letting new snapshots miss committed writes (lost updates).
+    commit_pipeline: Mutex<()>,
     wal: Mutex<WalWriter>,
     group: Mutex<GroupState>,
     group_cv: Condvar,
@@ -349,6 +356,12 @@ impl EngineInner {
     /// Returns `(reserved_ts, optional_conflict)` per batch member or an error
     /// message shared by the whole batch.
     fn apply_batch_inner(&self, batch: &[PendingCommit]) -> Vec<BatchOutcome> {
+        // Batches must become visible in commit-timestamp order: hold the
+        // pipeline lock until this batch's timestamps are published.
+        let _pipeline = match self.commit_pipeline.lock() {
+            Ok(guard) => guard,
+            Err(_) => return vec![Err("commit pipeline lock poisoned".to_owned()); batch.len()],
+        };
         let mut timestamps: Vec<Option<u64>> = Vec::with_capacity(batch.len());
         let mut conflicts: Vec<Option<(Vec<u8>, u64, u64)>> = Vec::with_capacity(batch.len());
         {
@@ -573,7 +586,8 @@ impl EngineInner {
         };
         let tables = {
             let state = self.lock_state()?;
-            let sources = std::iter::once(&state.active).chain(state.immutable.iter());
+            let sources =
+                std::iter::once(&state.active).chain(state.immutable.iter().map(Arc::as_ref));
             for table in sources {
                 for entry in table.range_scan(start, end, read_ts, usize::MAX) {
                     // Keep tombstones: they must mask older committed versions
@@ -617,7 +631,8 @@ impl EngineInner {
         };
         let tables = {
             let state = self.lock_state()?;
-            let sources = std::iter::once(&state.active).chain(state.immutable.iter());
+            let sources =
+                std::iter::once(&state.active).chain(state.immutable.iter().map(Arc::as_ref));
             for table in sources {
                 for entry in table.range_scan(&[], &[], read_ts, usize::MAX) {
                     if accept(entry.key) {
@@ -757,6 +772,7 @@ impl StorageEngine {
                     tables,
                 }),
                 flush_lock: Mutex::new(()),
+                commit_pipeline: Mutex::new(()),
                 wal: Mutex::new(wal),
                 group: Mutex::new(GroupState::default()),
                 group_cv: Condvar::new(),
@@ -818,20 +834,36 @@ impl StorageEngine {
                 .map_err(|_| StorageError::InvalidTransactionState {
                     message: "flush lock poisoned".to_owned(),
                 })?;
+        self.flush_locked()
+    }
 
-        // Rotate first so new writes cannot land in a segment we are about to
-        // delete after the flush becomes durable.
-        let flushed_segment = self.inner.lock_wal()?.rotate()? - 1;
-
-        let mut frozen = Vec::new();
-        {
+    /// Flush body; the caller must hold `flush_lock`.
+    fn flush_locked(&self) -> Result<Option<SsTableMeta>> {
+        // Rotating the WAL and freezing the MemTable must be atomic with
+        // respect to commit batches: a batch whose frames landed in the old
+        // segment must also land in the frozen MemTable, otherwise deleting
+        // the old segment after the flush would drop committed data.
+        let (flushed_segment, frozen) = {
+            let _pipeline = self.inner.commit_pipeline.lock().map_err(|_| {
+                StorageError::InvalidTransactionState {
+                    message: "commit pipeline lock poisoned".to_owned(),
+                }
+            })?;
             let mut state = self.inner.lock_state()?;
             if state.active.is_empty() && state.immutable.is_empty() {
                 return Ok(None);
             }
-            frozen.push(std::mem::take(&mut state.active));
-            frozen.append(&mut state.immutable);
-        }
+            // Rotate first so new writes cannot land in a segment we are
+            // about to delete after the flush becomes durable.
+            let flushed_segment = self.inner.lock_wal()?.rotate()? - 1;
+            // Keep the frozen table readable (as an immutable MemTable) while
+            // the SSTable is built; removing it here would make committed
+            // versions invisible to concurrent readers until the SSTable is
+            // installed.
+            let active = Arc::new(std::mem::take(&mut state.active));
+            state.immutable.insert(0, active);
+            (flushed_segment, state.immutable.clone())
+        };
 
         let id = self.inner.next_table_id.fetch_add(1, Ordering::AcqRel);
         let mut builder =
@@ -847,7 +879,12 @@ impl StorageEngine {
             Some(Arc::clone(&self.inner.block_cache)),
         )?);
         {
+            // Swap the frozen MemTables for the SSTable in one step so every
+            // committed version stays visible throughout the flush.
             let mut state = self.inner.lock_state()?;
+            state
+                .immutable
+                .retain(|table| !frozen.iter().any(|done| Arc::ptr_eq(done, table)));
             state.tables.insert(0, reader);
         }
         WalWriter::delete_segments_up_to(&self.inner.dir, flushed_segment)?;
@@ -856,6 +893,16 @@ impl StorageEngine {
 
     /// Compacts all resident SSTables, reclaiming obsolete MVCC versions.
     pub fn compact(&self) -> Result<Option<CompactionResult>> {
+        // Serialize with flushes (and other compactions): the table list is
+        // replaced wholesale below, so an SSTable installed by a concurrent
+        // flush would otherwise vanish from the read path.
+        let _flush_guard =
+            self.inner
+                .flush_lock
+                .lock()
+                .map_err(|_| StorageError::InvalidTransactionState {
+                    message: "flush lock poisoned".to_owned(),
+                })?;
         let inputs = {
             let state = self.inner.lock_state()?;
             state
@@ -929,6 +976,12 @@ impl StorageEngine {
                     message: "flush lock poisoned".to_owned(),
                 })?;
 
+        // No commit batch may interleave with the state replacement.
+        let pipeline = self.inner.commit_pipeline.lock().map_err(|_| {
+            StorageError::InvalidTransactionState {
+                message: "commit pipeline lock poisoned".to_owned(),
+            }
+        })?;
         // Rotate to a fresh WAL segment and delete all older segments.
         let old_segment = self.inner.lock_wal()?.rotate()? - 1;
         WalWriter::delete_segments_up_to(&self.inner.dir, old_segment)?;
@@ -953,6 +1006,11 @@ impl StorageEngine {
         }
         self.inner.block_cache.clear()?;
         self.inner.manager.observe_commit_ts(snapshot.read_ts);
+        drop(pipeline);
+        // The installed state exists only in the MemTable and the WAL segments
+        // that described the old state are gone: persist it immediately so an
+        // abrupt restart cannot lose the snapshot.
+        self.flush_locked()?;
         Ok(snapshot.read_ts)
     }
 
