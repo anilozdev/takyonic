@@ -177,7 +177,11 @@ impl PgServer {
                             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                                 thread::sleep(Duration::from_millis(5));
                             }
-                            Err(_) => break,
+                            // Transient accept failures (aborted handshakes,
+                            // exhausted buffers/handles) must not kill the
+                            // accept loop while the listener stays bound, or
+                            // every later client would hang in the backlog.
+                            Err(_) => thread::sleep(Duration::from_millis(20)),
                         }
                     }
                 })?,
@@ -1372,6 +1376,19 @@ fn split_statements(sql: &str) -> Vec<String> {
     out
 }
 
+/// Returns `true` for the statements PostgreSQL still accepts in an aborted
+/// transaction block: `COMMIT`, `ROLLBACK` and `ROLLBACK TO SAVEPOINT`.
+fn ends_failed_block(sql: &str, db: &Takyonic) -> bool {
+    matches!(
+        db.engine().session_command(sql),
+        Ok(Some(
+            SessionCommand::Commit
+                | SessionCommand::Rollback
+                | SessionCommand::RollbackToSavepoint { .. }
+        ))
+    )
+}
+
 /// Executes one statement against a session, honouring `SET`/`SHOW` and
 /// explicit transactions. When a transaction is open the same MVCC
 /// transaction is reused for every statement until `COMMIT`/`ROLLBACK`.
@@ -1381,6 +1398,13 @@ fn execute_statement(
     db: &Takyonic,
     session: &mut PgSession,
 ) -> Result<QueryResult> {
+    // PostgreSQL semantics: once a statement fails inside an explicit
+    // transaction, every later statement is rejected with 25P02 until the
+    // client ends the block. Executing them would let a partially failed
+    // transaction keep mutating state.
+    if session.transaction_failed && session.transaction.is_some() && !ends_failed_block(sql, db) {
+        return Err(NetError::InFailedTransaction);
+    }
     if params.is_empty() {
         if let Some(result) = auth::maybe_execute_user_management(db, sql)? {
             return Ok(result);
@@ -2387,6 +2411,12 @@ fn handle_copy(
             return Ok(true);
         }
     };
+    if session.transaction_failed && session.transaction.is_some() {
+        stream.write_all(&error_response_for(&NetError::InFailedTransaction))?;
+        stream.write_all(&ready_for(session))?;
+        stream.flush()?;
+        return Ok(true);
+    }
     if spec.direction == CopyDirection::FromStdin
         && session.transaction.is_some()
         && session.read_only

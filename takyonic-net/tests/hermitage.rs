@@ -720,3 +720,85 @@ fn concurrent_transfers_conserve_total_balance() -> BoxResult<()> {
     println!("transfer stress: {retries} serialization retries, total balance {total}");
     Ok(())
 }
+
+fn command_tags(messages: &[Message]) -> Vec<String> {
+    messages
+        .iter()
+        .filter(|message| message.tag == b'C')
+        .map(|message| {
+            let end = message
+                .body
+                .iter()
+                .position(|byte| *byte == 0)
+                .unwrap_or(message.body.len());
+            String::from_utf8_lossy(&message.body[..end]).into_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn failed_statement_aborts_block_until_commit_or_rollback() -> BoxResult<()> {
+    let fixture = Fixture::new()?;
+    fixture.setup("CREATE TABLE aborted (id STRING, val INT)")?;
+    fixture.setup("INSERT INTO aborted (id, val) VALUES ('a', 1)")?;
+    let mut client = Client::connect(fixture.address)?;
+
+    // COMMIT of an aborted block rolls back every earlier write.
+    assert_ok(&client.simple("BEGIN")?, "BEGIN");
+    assert_ok(
+        &client.simple("UPDATE aborted SET val = 2 WHERE id = 'a'")?,
+        "first UPDATE",
+    );
+    let failed = client.simple("SELECT * FROM no_such_table")?;
+    assert!(sqlstate(&failed).is_some(), "statement must fail");
+    assert_eq!(status(&failed), Some(b'E'));
+    for (sql, context) in [
+        (
+            "UPDATE aborted SET val = 3 WHERE id = 'a'",
+            "UPDATE after error",
+        ),
+        ("SELECT val FROM aborted", "SELECT after error"),
+        (
+            "INSERT INTO aborted (id, val) VALUES ('b', 9)",
+            "INSERT after error",
+        ),
+        ("COPY aborted (id, val) FROM STDIN", "COPY after error"),
+    ] {
+        let reply = client.simple(sql)?;
+        assert_code(&reply, "25P02", context);
+        assert_eq!(status(&reply), Some(b'E'), "{context}");
+    }
+    let reply = client.extended("UPDATE aborted SET val = 4 WHERE id = 'a'")?;
+    assert_code(&reply, "25P02", "extended UPDATE after error");
+    let commit = client.simple("COMMIT")?;
+    assert_ok(&commit, "COMMIT of aborted block");
+    assert_eq!(command_tags(&commit), vec!["ROLLBACK".to_owned()]);
+    assert_eq!(status(&commit), Some(b'I'));
+    assert_eq!(
+        data_rows(&client.simple("SELECT id, val FROM aborted ORDER BY id")?),
+        vec![vec!["a".to_owned(), "1".to_owned()]],
+        "no statement of the aborted block may persist"
+    );
+
+    // ROLLBACK also ends the aborted block and the session recovers.
+    assert_ok(&client.simple("BEGIN")?, "second BEGIN");
+    let failed = client.simple("SELECT * FROM no_such_table")?;
+    assert!(sqlstate(&failed).is_some());
+    assert_code(
+        &client.simple("UPDATE aborted SET val = 5 WHERE id = 'a'")?,
+        "25P02",
+        "UPDATE in second aborted block",
+    );
+    let rollback = client.simple("ROLLBACK")?;
+    assert_ok(&rollback, "ROLLBACK");
+    assert_eq!(status(&rollback), Some(b'I'));
+    assert_ok(
+        &client.simple("UPDATE aborted SET val = 6 WHERE id = 'a'")?,
+        "autocommit UPDATE after ROLLBACK",
+    );
+    assert_eq!(
+        value(&client.simple("SELECT val FROM aborted WHERE id = 'a'")?).as_deref(),
+        Some("6")
+    );
+    Ok(())
+}

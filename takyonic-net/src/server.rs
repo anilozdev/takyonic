@@ -104,7 +104,9 @@ impl Server {
                             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                                 thread::sleep(Duration::from_millis(5));
                             }
-                            Err(_) => break,
+                            // Keep accepting after transient errors; only the
+                            // shutdown flag ends the loop.
+                            Err(_) => thread::sleep(Duration::from_millis(20)),
                         }
                     }
                 })?,

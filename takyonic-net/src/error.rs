@@ -33,6 +33,9 @@ pub enum NetError {
     },
     /// Server or client has been shut down.
     Closed,
+    /// A statement was sent inside a transaction that already failed; only
+    /// `COMMIT` / `ROLLBACK` are accepted until the block ends (`25P02`).
+    InFailedTransaction,
 }
 
 impl NetError {
@@ -41,6 +44,7 @@ impl NetError {
     pub const fn sqlstate(&self) -> &'static str {
         match self {
             Self::Query(error) => error.sqlstate(),
+            Self::InFailedTransaction => "25P02",
             _ => "42000",
         }
     }
@@ -55,6 +59,10 @@ impl fmt::Display for NetError {
             Self::Pg { message } => write!(f, "pgwire error: {message}"),
             Self::Raft { message } => write!(f, "raft error: {message}"),
             Self::Closed => write!(f, "connection closed"),
+            Self::InFailedTransaction => write!(
+                f,
+                "current transaction is aborted, commands ignored until end of transaction block"
+            ),
         }
     }
 }

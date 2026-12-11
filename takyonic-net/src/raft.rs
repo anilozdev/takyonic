@@ -1082,6 +1082,10 @@ impl TcpRaftTransport {
                     while !shutdown.load(Ordering::Acquire) {
                         match listener.accept() {
                             Ok((mut stream, _)) => {
+                                // Sockets accepted from a non-blocking listener
+                                // may inherit non-blocking mode (Windows), which
+                                // would drop frames that arrive after accept.
+                                let _ = stream.set_nonblocking(false);
                                 let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                                 let header = read_frame_bytes(&mut stream, 18);
                                 let Some(header) = header else { continue };
@@ -1128,7 +1132,9 @@ impl TcpRaftTransport {
                             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                                 thread::sleep(Duration::from_millis(2));
                             }
-                            Err(_) => break,
+                            // Keep accepting after transient errors; only the
+                            // shutdown flag ends the loop.
+                            Err(_) => thread::sleep(Duration::from_millis(20)),
                         }
                     }
                 })?,
