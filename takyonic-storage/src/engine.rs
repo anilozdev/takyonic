@@ -19,6 +19,7 @@ use crate::sstable::{
     sstable_file_name, SsEntry, SsTableBuilder, SsTableMeta, SsTableReader, SsTableStats,
     ValueSlice, DEFAULT_BLOCK_SIZE,
 };
+use crate::ticket::TicketLock;
 use crate::wal::{
     CommittedRecord, GroupCommitConfig, GroupCommitStats, SyntheticDelay, WalOp, WalReader,
     WalWriter, DEFAULT_SEGMENT_BYTES,
@@ -203,7 +204,9 @@ struct EngineInner {
     /// MemTable apply, timestamp publication). Without it a second leader can
     /// publish a newer commit timestamp before an older batch's versions are
     /// visible, letting new snapshots miss committed writes (lost updates).
-    commit_pipeline: Mutex<()>,
+    /// The lock is FIFO: with a plain Mutex a just-released thread can barge
+    /// back in and starve longer-waiting committers for tens of milliseconds.
+    commit_pipeline: TicketLock,
     wal: Mutex<WalWriter>,
     group: Mutex<GroupState>,
     group_cv: Condvar,
@@ -369,10 +372,7 @@ impl EngineInner {
     fn apply_batch_inner(&self, batch: &[PendingCommit]) -> Vec<BatchOutcome> {
         // Batches must become visible in commit-timestamp order: hold the
         // pipeline lock until this batch's timestamps are published.
-        let _pipeline = match self.commit_pipeline.lock() {
-            Ok(guard) => guard,
-            Err(_) => return vec![Err("commit pipeline lock poisoned".to_owned()); batch.len()],
-        };
+        let _pipeline = self.commit_pipeline.lock();
         let mut timestamps: Vec<Option<u64>> = Vec::with_capacity(batch.len());
         let mut conflicts: Vec<Option<(Vec<u8>, u64, u64)>> = Vec::with_capacity(batch.len());
         {
@@ -802,7 +802,7 @@ impl StorageEngine {
                     tables,
                 }),
                 flush_lock: Mutex::new(()),
-                commit_pipeline: Mutex::new(()),
+                commit_pipeline: TicketLock::new(),
                 wal: Mutex::new(wal),
                 group: Mutex::new(GroupState::default()),
                 group_cv: Condvar::new(),
@@ -901,11 +901,7 @@ impl StorageEngine {
         // segment must also land in the frozen MemTable, otherwise deleting
         // the old segment after the flush would drop committed data.
         let (flushed_segment, frozen) = {
-            let _pipeline = self.inner.commit_pipeline.lock().map_err(|_| {
-                StorageError::InvalidTransactionState {
-                    message: "commit pipeline lock poisoned".to_owned(),
-                }
-            })?;
+            let _pipeline = self.inner.commit_pipeline.lock();
             let mut state = self.inner.lock_state()?;
             if state.active.is_empty() && state.immutable.is_empty() {
                 return Ok(None);
@@ -1066,11 +1062,7 @@ impl StorageEngine {
                 })?;
 
         // No commit batch may interleave with the state replacement.
-        let pipeline = self.inner.commit_pipeline.lock().map_err(|_| {
-            StorageError::InvalidTransactionState {
-                message: "commit pipeline lock poisoned".to_owned(),
-            }
-        })?;
+        let pipeline = self.inner.commit_pipeline.lock();
         self.retry_obsolete()?;
         // New commits go to a fresh WAL segment; every older segment and every
         // current SSTable describes the state being replaced.

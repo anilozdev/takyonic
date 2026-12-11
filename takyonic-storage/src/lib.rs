@@ -22,6 +22,7 @@ pub mod obsolete;
 pub mod radix;
 pub mod snapshot;
 pub mod sstable;
+mod ticket;
 pub mod wal;
 
 pub use block_cache::{BlockCache, BlockCacheStats, BlockKey};
