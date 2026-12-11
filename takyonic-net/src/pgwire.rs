@@ -1473,25 +1473,19 @@ fn execute_statement(
                 Ok(QueryResult::Message("BEGIN".to_owned()))
             }
             SessionCommand::Commit => {
-                let result = match session.transaction.take() {
-                    Some(tx) if session.transaction_failed => {
-                        tx.rollback().map_err(QueryError::from)?;
-                        "ROLLBACK"
-                    }
-                    Some(tx) => {
-                        // A failed commit must transition the session to the
-                        // aborted state; the transaction is already consumed.
-                        if let Err(error) = tx.commit().map_err(QueryError::from) {
-                            session.transaction_failed = true;
-                            return Err(NetError::from(error));
-                        }
-                        "COMMIT"
-                    }
-                    None => "COMMIT",
+                let outcome = match session.transaction.take() {
+                    Some(tx) if session.transaction_failed => tx.rollback().map(|_| "ROLLBACK"),
+                    Some(tx) => tx.commit().map(|_| "COMMIT"),
+                    None => Ok("COMMIT"),
                 };
+                // Like PostgreSQL, COMMIT always ends the transaction block,
+                // even when it fails (e.g. a serialization failure): the
+                // transaction is consumed and rolled back, so the session is
+                // idle ('I') again rather than left in the aborted state.
                 session.transaction_failed = false;
                 session.read_only = session.default_read_only;
                 session.isolation = session.default_isolation.clone();
+                let result = outcome.map_err(QueryError::from)?;
                 Ok(QueryResult::Message(result.to_owned()))
             }
             SessionCommand::Rollback => {

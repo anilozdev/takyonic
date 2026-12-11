@@ -277,14 +277,16 @@ fn g0_dirty_write_is_isolated_and_conflict_uses_40001() -> BoxResult<()> {
         let barrier = Arc::clone(&barrier);
         let commit_barrier = Arc::clone(&commit_barrier);
         let address = fixture.address;
-        move || -> ThreadResult<Vec<Message>> {
+        move || -> ThreadResult<(Vec<Message>, Vec<Message>)> {
             let mut client = Client::connect(address)?;
             client.simple("BEGIN")?;
             let update = client.simple("UPDATE g0 SET val = 1 WHERE id = 'r'")?;
             assert_ok(&update, "session 1 uncommitted UPDATE");
             barrier.wait();
             commit_barrier.wait();
-            client.simple("COMMIT")
+            let commit = client.simple("COMMIT")?;
+            let next = client.simple("SELECT val FROM g0 WHERE id = 'r'")?;
+            Ok((commit, next))
         }
     });
     let second = thread::spawn({
@@ -303,11 +305,17 @@ fn g0_dirty_write_is_isolated_and_conflict_uses_40001() -> BoxResult<()> {
         }
     });
 
-    let first_commit = first.join().map_err(|_| "session 1 panicked")??;
+    let (first_commit, first_next) = first.join().map_err(|_| "session 1 panicked")??;
     let second_commit = second.join().map_err(|_| "session 2 panicked")??;
     assert_ok(&second_commit, "first committer");
     assert_code(&first_commit, "40001", "second committer must abort");
-    assert_eq!(status(&first_commit), Some(b'E'));
+    // PostgreSQL ends the transaction block when COMMIT fails: the
+    // transaction is rolled back and the session is idle again, so the next
+    // statement runs normally instead of failing with 25P02.
+    assert_eq!(status(&first_commit), Some(b'I'));
+    assert_ok(&first_next, "statement after a failed COMMIT");
+    assert_eq!(value(&first_next).as_deref(), Some("2"));
+    assert_eq!(status(&first_next), Some(b'I'));
 
     let mut client = Client::connect(fixture.address)?;
     assert_eq!(
