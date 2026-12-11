@@ -1,4 +1,4 @@
-# Takyonic — Development Roadmap (`Roadmap.md`)
+# Takyonic — Development Roadmap (`ROADMAP.md`)
 
 This document outlines the development phases, technical milestones, and acceptance criteria to take the **Takyonic** database engine from initial scaffolding to production readiness.
 
@@ -168,7 +168,7 @@ This document outlines the development phases, technical milestones, and accepta
 ### Unified release and SIMD benchmark verification
 
 * [x] `cargo check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --workspace` pass with exit 0 in **both** default and `--features simd` configurations (240 and 241 tests after Wave 1); `cargo tree --workspace` lists only the six local crates.
-* [x] Full five-suite pass executed under `--release` and under `--release --features simd` on AMD Ryzen 9 9950X (16c/32t), Windows 11 Pro, rustc 1.99.1; unified `default / SIMD` tables published in `README.md` and `Architecture.md`.
+* [x] Full five-suite pass executed under `--release` and under `--release --features simd` on AMD Ryzen 9 9950X (16c/32t), Windows 11 Pro, rustc 1.99.1; unified `default / SIMD` tables published in `README.md` and `ARCHITECTURE.md`.
 * [x] SIMD runtime dispatch selected `avx512f` (default build `scalar`); HNSW unfiltered top-10 p50 improves 27–28% at ef 16/64/128 with `recall@10=1.000`, filtered p50 improves 17–18%, insert p50 improves 9.6%. Other suites remain within run-to-run variance.
 * [x] Verified configuration recorded alongside the tables: `GroupCommitConfig::default()` (200 µs window), `CompressionCodec::Lz4Fast`, 16 MiB / 256-entry decompressed-block LRU cache, resident Zone-Map-first block index, and 128-row vectorized analytical execution; the working tree contains no generated data directories.
 

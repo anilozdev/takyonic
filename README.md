@@ -14,7 +14,7 @@ parity) are complete, and live external clients passed: `psql (PostgreSQL)
 `v1.1` work adds pure-`std` SCRAM-SHA-256 authentication and PostgreSQL v3
 `COPY FROM STDIN` / `COPY TO STDOUT` streaming. Final verification is
 **274 passed** by default and **275 passed** with `--features simd`. See
-`Roadmap.md`, [`CHANGELOG.md`](CHANGELOG.md) and
+[`ROADMAP.md`](ROADMAP.md), [`CHANGELOG.md`](CHANGELOG.md) and
 [`RELEASE_NOTES_v1.0.0.md`](RELEASE_NOTES_v1.0.0.md).
 
 ## Build and test
@@ -54,7 +54,7 @@ takyonic-net     embedded API, binary TCP, PostgreSQL wire, Raft, CLI
         -> takyonic-core  values, zero-copy records, arena, errors
 ```
 
-`Architecture.md` documents every binary layout, the `_sys/` and `_idx/` key
+[`ARCHITECTURE.md`](ARCHITECTURE.md) documents every binary layout, the `_sys/` and `_idx/` key
 encodings, cost formulas, wire frames, and Raft transport design.
 
 ## Embedded usage
@@ -594,7 +594,7 @@ runs 19,000+ deterministic cases: 5,120 `RecordView`, 5,632 storage frames
 5,120 PostgreSQL Simple/Extended messages, plus deep-nesting and startup-length
 boundary tests. No third-party fuzzing crate is used.
 
-See `Roadmap.md` for phase status and `Agents.md` for engineering invariants.
+See [`ROADMAP.md`](ROADMAP.md) for phase status and [`AGENTS.md`](AGENTS.md) for engineering invariants.
 
 ## License
 

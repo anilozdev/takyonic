@@ -243,7 +243,7 @@ impl fmt::Debug for Arena {
     }
 }
 
-/// Alias matching the terminology used in `Architecture.md`.
+/// Alias matching the terminology used in `ARCHITECTURE.md`.
 pub type QueryArena = Arena;
 
 #[cfg(test)]

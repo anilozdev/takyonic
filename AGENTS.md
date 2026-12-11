@@ -1,4 +1,4 @@
-# Takyonic — Agent and Developer Operational Rules (`Agents.md`)
+# Takyonic — Agent and Developer Operational Rules (`AGENTS.md`)
 
 This document defines binding architectural rules, memory safety boundaries, and coding standards for AI coding agents and human developers working on the **Takyonic** database engine.
 
@@ -58,4 +58,4 @@ Before any pull request or agent code output is considered complete, it must pas
 ## 5. Agent Communication and Planning Format
 
 * Before implementing a new feature, clearly define the public traits and interfaces for the target crate.
-* Any modification to binary file formats (WAL records, SSTable blocks, Record byte layouts) must be updated simultaneously in the byte diagrams within `Architecture.md`.
+* Any modification to binary file formats (WAL records, SSTable blocks, Record byte layouts) must be updated simultaneously in the byte diagrams within `ARCHITECTURE.md`.

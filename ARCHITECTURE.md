@@ -1,4 +1,4 @@
-# Takyonic — System Architecture and Technical Design (`Architecture.md`)
+# Takyonic — System Architecture and Technical Design (`ARCHITECTURE.md`)
 
 **Takyonic** is a hybrid, pure-Rust database engine combining PostgreSQL’s Cost-Based Optimizer (CBO), strict ACID/MVCC isolation, and analytical scanning capabilities with SurrealDB’s `JOIN`-free direct record links, multi-model flexibility, and sequential log-structured (LSM) write throughput.
 

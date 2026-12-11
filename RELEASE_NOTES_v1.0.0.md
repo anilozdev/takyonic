@@ -85,7 +85,7 @@ Each cell is `default / SIMD`.
 | Timeseries · narrow window scan | 32 | 11,972.0 / 11,992.1 | 83.5 / 83.4 | zone_skip 100%, 0 disk reads |
 
 Full five-suite tables, configuration and scalar-vs-SIMD deltas are in
-`README.md` and `Architecture.md`.
+`README.md` and `ARCHITECTURE.md`.
 
 ## PostgreSQL v3 compatibility matrix
 
@@ -133,5 +133,5 @@ bundled libpq passed 14/14 Extended Query checks (parameterized UPSERT
 `RETURNING`, SQLSTATE `25006`, CTE + `TIME_BUCKET` analytics, concurrent
 `40001` serialization failure).
 
-See `CHANGELOG.md` for the complete capability inventory and `Roadmap.md` for
+See `CHANGELOG.md` for the complete capability inventory and `ROADMAP.md` for
 the Wave 0–4 readiness checklist.

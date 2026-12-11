@@ -262,7 +262,7 @@ pub struct QueryEngine {
     runtime: IndexRuntime,
 }
 
-/// Alias matching the embedded-database terminology of `Architecture.md`.
+/// Alias matching the embedded-database terminology of `ARCHITECTURE.md`.
 pub type Database = QueryEngine;
 
 /// A parsed PostgreSQL session command intercepted by the wire protocol.
