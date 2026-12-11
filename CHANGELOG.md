@@ -24,21 +24,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with compaction (a concurrent flush's SSTable could drop out of the read
   path).
 - `install_snapshot` persists the installed state immediately; previously
-  it deleted the old WAL and kept the new state only in memory.
+  it deleted the old WAL and kept the new state only in memory. It now writes
+  the snapshot as an SSTable before releasing the old tables and WAL.
+- Superseded SSTables (compaction inputs, tables replaced by an installed
+  snapshot) and WAL segments are recorded in a durable `obsolete-files`
+  journal before the replacement appears. A failed deletion (e.g. on Windows
+  while another handle holds the file open) or a crash mid-deletion can no
+  longer resurrect compacted-away versions or deleted rows after a restart:
+  journaled files are excluded at startup and their deletion is retried on
+  the next flush, compaction or startup. Previously compaction returned an
+  error after swapping in its output and left the old tables to be reloaded.
+  New SSTables are written to a `.tmp` file and renamed into place; stray
+  `.tmp` files are removed at startup. `StorageEngine::set_file_remover`
+  injects deletion failures in tests.
 - The first-committer-wins table is pruned below the low-water mark instead
   of growing with every key ever written.
 - pgwire rejects every statement after a failure inside an explicit
   transaction with SQLSTATE `25P02` until `COMMIT` / `ROLLBACK` /
   `ROLLBACK TO SAVEPOINT` (simple, extended and `COPY`).
+- pgwire: a failed `COMMIT` (e.g. SQLSTATE `40001`) now ends the transaction
+  block and reports `ReadyForQuery` status `I` (idle), matching PostgreSQL;
+  previously the session reported `E` and required an extra `ROLLBACK`.
 - pgwire, binary TCP and Raft accept loops survive transient `accept()`
   errors instead of exiting while the listener stays bound (clients hung in
   the backlog); Raft forces accepted sockets into blocking mode so frames
   arriving after `accept` are not dropped on platforms that inherit the
   listener's non-blocking flag.
 - Regression coverage: `takyonic-storage/tests/mvcc_isolation.rs`,
-  `takyonic-storage/tests/durability_races.rs`, new pgwire and Raft TCP
-  tests, and a conflict-table pruning unit test. Workspace tests report 285
-  (default) / 286 (`--features simd`).
+  `takyonic-storage/tests/durability_races.rs`,
+  `takyonic-storage/tests/obsolete_files.rs`, new pgwire and Raft TCP
+  tests, and conflict-table pruning and journal unit tests. Workspace tests
+  report 290 (default) / 291 (`--features simd`).
+
 ### Added — v1.1 production wire protocols (`takyonic-query`, `takyonic-net`)
 
 - Pure-`std` SCRAM-SHA-256 authentication (RFC 5802/7677) backed by

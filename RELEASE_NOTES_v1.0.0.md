@@ -18,8 +18,8 @@ indexes, and embedded, TCP and PostgreSQL wire access.
 - **Deterministic errors:** no `.unwrap()` / `.expect()` in library code;
   strict `missing_docs` and `clippy::all` lints pass with `-D warnings`.
 - **Verified:** `cargo check --workspace`, `cargo clippy --workspace
-  --all-targets -- -D warnings`, and `cargo test --workspace` (**260 passed**
-  default / **261 passed** `--features simd`) exit `0` in both configurations.
+  --all-targets -- -D warnings`, and `cargo test --workspace` (**290 passed**
+  default / **291 passed** `--features simd`) exit `0` in both configurations.
   Real external clients were verified against the release server:
   `psql (PostgreSQL) 17.12` Simple Query **15/15**, `psycopg 3.3.9` Extended
   Query **14/14**, and SQLAlchemy 2.1.10 over `postgresql+psycopg://` **16/16**
@@ -138,12 +138,18 @@ the Wave 0–4 readiness checklist.
 
 ---
 
-## DRAFT — additions for the final v1.0.0 cut (not yet tagged)
+## Additions and hardening since the first v1.0.0 tag
 
+<!-- DRAFT-BANNER-START: delete this block (through DRAFT-BANNER-END) when v1.0.0 is re-cut. -->
 > **Status: draft.** The `v1.0.0` tag and GitHub release currently point at
-> `6cce5b2`. The plan is to re-cut `v1.0.0` from a later `main` commit after
-> the hardening below is complete; until then these items live under
-> `[Unreleased]` in `CHANGELOG.md`.
+> `6cce5b2`. The plan is to re-cut `v1.0.0` from a later `main` commit; until
+> then these items also live under `[Unreleased]` in `CHANGELOG.md`.
+<!-- DRAFT-BANNER-END -->
+
+This release supersedes the first `v1.0.0` tag (`6cce5b2`) with the protocol
+additions and the concurrency, durability and protocol fixes below. The
+on-disk WAL, SSTable and snapshot formats are unchanged; the only new on-disk
+artifact is the `obsolete-files` journal described below.
 
 ### PostgreSQL wire protocol additions
 
@@ -169,21 +175,32 @@ the Wave 0–4 readiness checklist.
 
 ### Correctness and durability fixes
 
-- No lost updates under concurrent group commit: commit timestamps become
-  visible strictly in order.
+- No lost updates under concurrent group commit: commit batches are
+  serialized end to end, so commit timestamps become visible strictly in
+  order.
 - Read-write transactions pin their snapshot, so compaction never removes
   versions they still read.
 - Flush, compaction and snapshot installation keep every committed version
   visible and durable (no rows vanishing mid-flush, no SSTable dropped by a
-  concurrent compaction, installed snapshots persisted immediately).
+  concurrent compaction, installed snapshots persisted as an SSTable before
+  the old state is released).
+- Superseded SSTables and WAL segments are recorded in a durable
+  `obsolete-files` journal before their replacement appears. If deleting them
+  fails (for example on Windows while another handle holds a file open) or a
+  crash interrupts the deletion, they are never loaded again and deletion is
+  retried on the next flush, compaction or startup, so compacted-away
+  versions and deleted rows cannot resurface after a restart. New SSTables
+  are written to a temporary file and renamed into place.
 - Statements after an error inside a transaction block are rejected with
-  SQLSTATE `25P02`, as in PostgreSQL.
+  SQLSTATE `25P02`, as in PostgreSQL. A failed `COMMIT` (for example
+  SQLSTATE `40001`) ends the transaction block and returns the session to
+  idle, also as in PostgreSQL.
 - Network accept loops survive transient errors; Raft TCP frames that
   arrive after `accept` are no longer dropped.
 
-### Verification (current `main`)
+### Verification
 
 `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`
 (default and `--features simd`), `cargo doc` with `-D warnings`, and
-`cargo test --workspace`: **285 passed** by default and **286 passed** with
-`--features simd`. CI runs on Ubuntu, Windows and macOS.
+`cargo test --workspace`: **290 passed** by default and **291 passed** with
+`--features simd`. CI runs the full suite on Ubuntu, Windows and macOS.
