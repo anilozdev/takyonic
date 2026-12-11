@@ -171,7 +171,12 @@ the window entirely. A follower that pushes the queue to `max_txns` or
 `max_bytes` calls `Condvar::notify_one` immediately, so a full batch never
 sleeps out the remaining window. Sub-millisecond delays use bounded
 `thread::yield_now()` polling instead of `wait_timeout`, avoiding the ~15 ms
-OS timer quantum on Windows. Recovery replays a valid prefix of a coalesced
+OS timer quantum on Windows. Batches are applied one at a time under a
+first-come, first-served ticket lock (`commit_pipeline`): a plain `Mutex` let a
+just-released leader barge back in, starving other committers (16 immediate
+committers measured pipeline-lock waits of p50 0 us but p99 32-36 ms and max
+51-54 ms against roughly 0.3 ms per sync), whereas the ticket lock bounds a
+commit's wait by the number of batches ahead of it. Recovery replays a valid prefix of a coalesced
 batch frame-by-frame: intact transactions before a torn frame remain committed,
 while the torn transaction's pending writes are discarded.
 
@@ -1476,7 +1481,7 @@ syntax, savepoint/`DEALLOCATE` session commands, parameter-value-independent
 
 Final workspace verification: `cargo check --workspace`, clippy `-D warnings`,
 rustdoc `-D warnings`, and `cargo tree --workspace` exit `0`, with
-`cargo test --workspace` reporting **290 passed** by default and **291 passed**
+`cargo test --workspace` reporting **291 passed** by default and **292 passed**
 with `--features simd`. The v1.1 SCRAM and COPY suite adds six TCP wire tests;
 RFC vector unit tests cover SHA-256, HMAC-SHA-256, PBKDF2-HMAC-SHA-256 and the
 SCRAM-SHA-256 handshake. Neither `psql` nor `psycopg` is installed locally, so

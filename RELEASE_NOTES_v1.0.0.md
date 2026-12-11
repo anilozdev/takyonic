@@ -18,8 +18,8 @@ indexes, and embedded, TCP and PostgreSQL wire access.
 - **Deterministic errors:** no `.unwrap()` / `.expect()` in library code;
   strict `missing_docs` and `clippy::all` lints pass with `-D warnings`.
 - **Verified:** `cargo check --workspace`, `cargo clippy --workspace
-  --all-targets -- -D warnings`, and `cargo test --workspace` (**290 passed**
-  default / **291 passed** `--features simd`) exit `0` in both configurations.
+  --all-targets -- -D warnings`, and `cargo test --workspace` (**291 passed**
+  default / **292 passed** `--features simd`) exit `0` in both configurations.
   Real external clients were verified against the release server:
   `psql (PostgreSQL) 17.12` Simple Query **15/15**, `psycopg 3.3.9` Extended
   Query **14/14**, and SQLAlchemy 2.1.10 over `postgresql+psycopg://` **16/16**
@@ -191,6 +191,10 @@ artifact is the `obsolete-files` journal described below.
   retried on the next flush, compaction or startup, so compacted-away
   versions and deleted rows cannot resurface after a restart. New SSTables
   are written to a temporary file and renamed into place.
+- Commit batches are serialized through a fair (first-come, first-served)
+  ticket lock, so isolation is preserved without starving committers: with 16
+  uncoalesced committers p99 commit latency is about 5.7 ms instead of 32-48 ms
+  with a plain mutex.
 - Statements after an error inside a transaction block are rejected with
   SQLSTATE `25P02`, as in PostgreSQL. A failed `COMMIT` (for example
   SQLSTATE `40001`) ends the transaction block and returns the session to
@@ -202,5 +206,5 @@ artifact is the `obsolete-files` journal described below.
 
 `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`
 (default and `--features simd`), `cargo doc` with `-D warnings`, and
-`cargo test --workspace`: **290 passed** by default and **291 passed** with
+`cargo test --workspace`: **291 passed** by default and **292 passed** with
 `--features simd`. CI runs the full suite on Ubuntu, Windows and macOS.

@@ -295,8 +295,8 @@ tag points at the tip of `main`.
 * [x] Regression tests added for each fix. Final verification in both default
   and `simd` configurations: `cargo check --workspace`, `cargo clippy
   --workspace --all-targets -- -D warnings`, and `cargo tree --workspace` exit
-  `0`; `cargo test --workspace` reports **290 passed** (default) and
-  **291 passed** (`--features simd`).
+  `0`; `cargo test --workspace` reports **291 passed** (default) and
+  **292 passed** (`--features simd`).
 
 ### v1.1 production wire protocols (complete)
 

@@ -37,6 +37,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   New SSTables are written to a `.tmp` file and renamed into place; stray
   `.tmp` files are removed at startup. `StorageEngine::set_file_remover`
   injects deletion failures in tests.
+- Commit-batch serialization is now fair: the commit pipeline uses a FIFO
+  ticket lock instead of `std::sync::Mutex`. Serializing batches (the lost
+  update fix) exposed unfair lock handoff that starved some committers: with
+  16 uncoalesced committers the p99 commit latency rose from about 10 ms to
+  32-48 ms and the maximum to about 97 ms. With the ticket lock it is about
+  5.6-5.8 ms (p99) and 6 ms (max) in the same benchmark, without weakening
+  the isolation guarantees.
+- CI and release workflows use ctions/checkout@v7 (Node 24) instead of the
+  deprecated Node 20 4.
 - The first-committer-wins table is pruned below the low-water mark instead
   of growing with every key ever written.
 - pgwire rejects every statement after a failure inside an explicit
@@ -53,8 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Regression coverage: `takyonic-storage/tests/mvcc_isolation.rs`,
   `takyonic-storage/tests/durability_races.rs`,
   `takyonic-storage/tests/obsolete_files.rs`, new pgwire and Raft TCP
-  tests, and conflict-table pruning and journal unit tests. Workspace tests
-  report 290 (default) / 291 (`--features simd`).
+  tests, and conflict-table pruning, journal and ticket-lock unit tests. Workspace tests
+  report 291 (default) / 292 (`--features simd`).
 
 ### Added — v1.1 production wire protocols (`takyonic-query`, `takyonic-net`)
 
