@@ -377,6 +377,7 @@ impl EngineInner {
                     Ok(()) => {
                         let ts = self.manager.reserve_commit_ts();
                         TransactionManager::record_commits(&mut commits, &pending.keys, ts);
+                        self.manager.prune_commits(&mut commits);
                         timestamps.push(Some(ts));
                         conflicts.push(None);
                     }

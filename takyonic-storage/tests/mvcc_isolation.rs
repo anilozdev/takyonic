@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Barrier};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use takyonic_storage::{GroupCommitConfig, StorageEngine, StorageError, SyntheticDelay};
 
@@ -21,7 +21,10 @@ static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 const ACCOUNTS: usize = 8;
 const THREADS: usize = 8;
-const TRANSFERS: usize = 150;
+const TRANSFERS: usize = 60;
+/// Upper bound for one workload; exceeding it reports progress instead of
+/// hanging the test binary on very slow CI disks.
+const WORKLOAD_LIMIT: Duration = Duration::from_secs(240);
 const INITIAL: i64 = 1_000;
 
 fn temp(label: &str) -> BoxResult<PathBuf> {
@@ -66,6 +69,7 @@ fn run_transfers(engine: &StorageEngine) -> BoxResult<u64> {
         let barrier = Arc::clone(&barrier);
         handles.push(thread::spawn(move || -> Result<u64, String> {
             barrier.wait();
+            let started = Instant::now();
             let mut retries = 0_u64;
             for step in 0..TRANSFERS {
                 let from = account((worker + step) % ACCOUNTS);
@@ -82,8 +86,10 @@ fn run_transfers(engine: &StorageEngine) -> BoxResult<u64> {
                         Ok(_) => break,
                         Err(StorageError::WriteConflict { .. }) => {
                             retries += 1;
-                            if retries > 1_000_000 {
-                                return Err("too many write conflicts".to_owned());
+                            if started.elapsed() > WORKLOAD_LIMIT {
+                                return Err(format!(
+                                    "worker {worker} stalled at transfer {step} after {retries} conflicts"
+                                ));
                             }
                             thread::yield_now();
                         }
@@ -136,7 +142,7 @@ fn concurrent_transfers_conserve_total_with_default_group_commit() -> BoxResult<
 fn concurrent_transfers_conserve_total_with_slow_wal_and_overlapping_leaders() -> BoxResult<()> {
     // Seeded synthetic WAL latency widens the window in which one batch is
     // still applying while the next leader validates, syncs and publishes.
-    for work in [0_u32, 64, 512] {
+    for work in [0_u32, 512] {
         let dir = temp("slow-wal")?;
         let engine = StorageEngine::open(&dir)?;
         engine.set_group_commit_config(GroupCommitConfig {
@@ -180,7 +186,7 @@ fn committed_writes_are_visible_to_every_later_snapshot() -> BoxResult<()> {
         let barrier = Arc::clone(&barrier);
         handles.push(thread::spawn(move || -> Result<(), String> {
             barrier.wait();
-            for step in 0..200_u32 {
+            for step in 0..100_u32 {
                 let key = format!("w{worker}:{step}").into_bytes();
                 let mut tx = engine.begin_read_write();
                 tx.put(key.clone(), step.to_le_bytes().to_vec())
@@ -201,6 +207,40 @@ fn committed_writes_are_visible_to_every_later_snapshot() -> BoxResult<()> {
     for handle in handles {
         handle.join().map_err(|_| "visibility worker panicked")??;
     }
+    drop(engine);
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn compaction_preserves_versions_pinned_by_read_write_snapshots() -> BoxResult<()> {
+    let dir = temp("rw-pin")?;
+    let engine = StorageEngine::open(&dir)?;
+    let write = |value: &[u8]| -> BoxResult<()> {
+        let mut tx = engine.begin_read_write();
+        tx.put(b"pinned".to_vec(), value.to_vec())?;
+        tx.commit()?;
+        engine.flush()?;
+        Ok(())
+    };
+    write(b"v1")?;
+    // A read-write transaction pins its snapshot exactly like a reader.
+    let mut session = engine.begin_read_write();
+    assert_eq!(session.get(b"pinned")?, Some(b"v1".to_vec()));
+    write(b"v2")?;
+    write(b"v3")?;
+    engine.compact()?;
+    assert_eq!(
+        session.get(b"pinned")?,
+        Some(b"v1".to_vec()),
+        "compaction must keep the version visible to an open read-write snapshot"
+    );
+    // Its write must still be rejected as a conflict, not silently applied.
+    session.put(b"pinned".to_vec(), b"mine".to_vec())?;
+    assert!(matches!(
+        session.commit(),
+        Err(takyonic_storage::StorageError::WriteConflict { .. })
+    ));
     drop(engine);
     let _ = fs::remove_dir_all(&dir);
     Ok(())

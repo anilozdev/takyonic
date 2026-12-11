@@ -1,7 +1,7 @@
 //! Monotonic-timestamp MVCC transaction manager (snapshot isolation).
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use crate::error::{Result, StorageError};
@@ -39,7 +39,13 @@ pub struct TransactionManager {
     last_commit_ts: AtomicU64,
     active_reads: Mutex<BTreeMap<u64, u64>>,
     latest_commits: Mutex<BTreeMap<Vec<u8>, u64>>,
+    /// Conflict-table size that triggers the next pruning pass.
+    prune_at: AtomicUsize,
 }
+
+/// Minimum conflict-table size before entries older than every snapshot are
+/// pruned; keeps pruning amortised O(1) per commit.
+const MIN_PRUNE_ENTRIES: usize = 65_536;
 
 impl TransactionManager {
     /// Creates a manager at timestamp zero.
@@ -51,10 +57,11 @@ impl TransactionManager {
             last_commit_ts: AtomicU64::new(0),
             active_reads: Mutex::new(BTreeMap::new()),
             latest_commits: Mutex::new(BTreeMap::new()),
+            prune_at: AtomicUsize::new(MIN_PRUNE_ENTRIES),
         }
     }
 
-    /// Number of currently active read snapshots.
+    /// Number of currently pinned snapshots (read-only and read-write).
     #[must_use]
     pub fn active_read_count(&self) -> usize {
         self.active_reads
@@ -73,13 +80,16 @@ impl TransactionManager {
     #[must_use]
     pub fn begin(&self, kind: TransactionKind) -> TransactionId {
         let id = self.next_tx_id.fetch_add(1, Ordering::Relaxed);
+        // Read-write transactions read from their snapshot too, so both kinds
+        // pin it; otherwise compaction could discard versions they still see.
+        // Loading the timestamp under the lock keeps `low_water_mark` from
+        // observing a window where the snapshot is chosen but not registered.
+        let mut reads = self
+            .active_reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let read_ts = self.last_commit_ts.load(Ordering::Acquire);
-        if kind == TransactionKind::ReadOnly {
-            self.active_reads
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(id, read_ts);
-        }
+        reads.insert(id, read_ts);
         TransactionId { id, read_ts, kind }
     }
 
@@ -168,6 +178,21 @@ impl TransactionManager {
             commits.insert(key.clone(), commit_ts);
         }
     }
+
+    /// Drops conflict entries that no pinned or future snapshot can conflict
+    /// with (commit timestamp at or below the low-water mark), so the table
+    /// does not grow with every key ever written.
+    pub fn prune_commits(&self, commits: &mut CommitGuard<'_>) {
+        if commits.len() < self.prune_at.load(Ordering::Relaxed) {
+            return;
+        }
+        let low_water_mark = self.low_water_mark();
+        commits.retain(|_, commit_ts| *commit_ts > low_water_mark);
+        self.prune_at.store(
+            MIN_PRUNE_ENTRIES.max(commits.len().saturating_mul(2)),
+            Ordering::Relaxed,
+        );
+    }
 }
 
 impl Default for TransactionManager {
@@ -190,7 +215,8 @@ mod tests {
         assert_eq!(manager.allocate_commit_ts(), 2);
         let second = manager.begin(TransactionKind::ReadWrite);
         assert_eq!(second.read_ts, 2);
-        assert_eq!(manager.active_read_count(), 1);
+        // Read-write snapshots are pinned as well.
+        assert_eq!(manager.active_read_count(), 2);
         assert_eq!(manager.low_water_mark(), 0);
         manager.end(first);
         assert_eq!(manager.low_water_mark(), 2);
@@ -200,6 +226,43 @@ mod tests {
         manager.observe_commit_ts(9);
         assert_eq!(manager.last_commit_ts(), 9);
         assert_eq!(manager.begin(TransactionKind::ReadOnly).read_ts, 9);
+    }
+
+    #[test]
+    fn conflict_table_is_pruned_only_below_every_pinned_snapshot() -> Result<()> {
+        let manager = TransactionManager::new();
+        let old_keys: Vec<Vec<u8>> = (0..MIN_PRUNE_ENTRIES as u32)
+            .map(|index| index.to_be_bytes().to_vec())
+            .collect();
+        {
+            let mut commits = manager.lock_commits()?;
+            let ts = manager.allocate_commit_ts();
+            TransactionManager::record_commits(&mut commits, &old_keys, ts);
+            manager.prune_commits(&mut commits);
+            // No snapshot predates ts 1, so nothing can conflict with it.
+            assert_eq!(commits.len(), 0);
+        }
+
+        let pinned = manager.begin(TransactionKind::ReadWrite);
+        let new_keys: Vec<Vec<u8>> = (0..MIN_PRUNE_ENTRIES as u32)
+            .map(|index| [b"n".as_slice(), &index.to_be_bytes()].concat())
+            .collect();
+        {
+            let mut commits = manager.lock_commits()?;
+            let ts = manager.allocate_commit_ts();
+            TransactionManager::record_commits(&mut commits, &new_keys, ts);
+            manager.prune_commits(&mut commits);
+            // The read-write snapshot pinned at ts 1 still conflicts with ts 2.
+            assert_eq!(commits.len(), MIN_PRUNE_ENTRIES);
+        }
+        let commits = manager.lock_commits()?;
+        assert!(matches!(
+            TransactionManager::check_conflicts(&commits, &new_keys[..1], pinned.read_ts),
+            Err(StorageError::WriteConflict { .. })
+        ));
+        drop(commits);
+        manager.end(pinned);
+        Ok(())
     }
 
     #[test]
