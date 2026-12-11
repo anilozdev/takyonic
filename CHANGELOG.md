@@ -44,8 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   32-48 ms and the maximum to about 97 ms. With the ticket lock it is about
   5.6-5.8 ms (p99) and 6 ms (max) in the same benchmark, without weakening
   the isolation guarantees.
-- CI and release workflows use ctions/checkout@v7 (Node 24) instead of the
-  deprecated Node 20 4.
+- CI and release workflows use `actions/checkout@v7` (Node 24) instead of the
+  deprecated Node 20 `v4`.
 - The first-committer-wins table is pruned below the low-water mark instead
   of growing with every key ever written.
 - pgwire rejects every statement after a failure inside an explicit
