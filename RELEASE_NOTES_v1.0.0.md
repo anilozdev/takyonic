@@ -135,3 +135,55 @@ bundled libpq passed 14/14 Extended Query checks (parameterized UPSERT
 
 See `CHANGELOG.md` for the complete capability inventory and `ROADMAP.md` for
 the Wave 0–4 readiness checklist.
+
+---
+
+## DRAFT — additions for the final v1.0.0 cut (not yet tagged)
+
+> **Status: draft.** The `v1.0.0` tag and GitHub release currently point at
+> `6cce5b2`. The plan is to re-cut `v1.0.0` from a later `main` commit after
+> the hardening below is complete; until then these items live under
+> `[Unreleased]` in `CHANGELOG.md`.
+
+### PostgreSQL wire protocol additions
+
+- Pure-`std` SCRAM-SHA-256 authentication (RFC 5802 / RFC 7677) with
+  hand-written SHA-256, HMAC-SHA-256, PBKDF2-HMAC-SHA-256 and Base64; only
+  salted verifiers are stored under `_sys/auth/users/{username}`.
+- `CREATE USER|ROLE` / `ALTER USER|ROLE ... WITH PASSWORD`; `--auth
+  <trust|scram-sha-256>`, `--password` and `--password-env` on the CLI and
+  `PgServer::with_auth`. Authentication failures use SQLSTATE `28P01`;
+  `trust` remains the default.
+- `COPY ... FROM STDIN` / `COPY ... TO STDOUT` streaming in TEXT and CSV with
+  `FORMAT`, `DELIMITER`, `NULL`, `HEADER`, `QUOTE` and `ESCAPE`, atomic MVCC
+  rollback on `CopyFail` or malformed rows, and SQLSTATE `25006` in
+  `READ ONLY` transactions.
+
+### Client compatibility
+
+- SQLAlchemy 2.0 reflection and ORM SQL: SQLAlchemy-style DDL, `CAST`,
+  `ANY (ARRAY[...])`, `IS TRUE/FALSE`, quoted and derived-table aliases,
+  extended virtual `pg_catalog` tables and helper functions, parameter-free
+  `Parse`, consistent `ON CONFLICT` key encoding and typed `RowDescription`
+  OIDs.
+
+### Correctness and durability fixes
+
+- No lost updates under concurrent group commit: commit timestamps become
+  visible strictly in order.
+- Read-write transactions pin their snapshot, so compaction never removes
+  versions they still read.
+- Flush, compaction and snapshot installation keep every committed version
+  visible and durable (no rows vanishing mid-flush, no SSTable dropped by a
+  concurrent compaction, installed snapshots persisted immediately).
+- Statements after an error inside a transaction block are rejected with
+  SQLSTATE `25P02`, as in PostgreSQL.
+- Network accept loops survive transient errors; Raft TCP frames that
+  arrive after `accept` are no longer dropped.
+
+### Verification (current `main`)
+
+`cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`
+(default and `--features simd`), `cargo doc` with `-D warnings`, and
+`cargo test --workspace`: **285 passed** by default and **286 passed** with
+`--features simd`. CI runs on Ubuntu, Windows and macOS.

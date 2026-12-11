@@ -13,7 +13,7 @@ parity) are complete, and live external clients passed: `psql (PostgreSQL)
 17.12` Simple Query 15/15 and `psycopg 3.3.9` Extended Query 14/14. The untagged
 `v1.1` work adds pure-`std` SCRAM-SHA-256 authentication and PostgreSQL v3
 `COPY FROM STDIN` / `COPY TO STDOUT` streaming. Final verification is
-**274 passed** by default and **275 passed** with `--features simd`. See
+**285 passed** by default and **286 passed** with `--features simd`. See
 [`ROADMAP.md`](ROADMAP.md), [`CHANGELOG.md`](CHANGELOG.md) and
 [`RELEASE_NOTES_v1.0.0.md`](RELEASE_NOTES_v1.0.0.md).
 
@@ -286,8 +286,8 @@ wire rows).
 | 4 | 522-assertion corpus, vectorized/row parity, `v1.0.0` sign-off | ✅ |
 
 Final verification: `cargo check --workspace`, `cargo clippy --workspace
---all-targets -- -D warnings`, `cargo test --workspace` (**274 passed** by
-default, **275 passed** with `--features simd`) and `cargo tree --workspace`
+--all-targets -- -D warnings`, `cargo test --workspace` (**285 passed** by
+default, **286 passed** with `--features simd`) and `cargo tree --workspace`
 (only the six local crates, zero third-party dependencies) all exit `0`. The
 same tree was verified live with `psql (PostgreSQL) 17.12` (15/15 Simple Query
 checks) and `psycopg 3.3.9` with bundled libpq (14/14 Extended Query checks)

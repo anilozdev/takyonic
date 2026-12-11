@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — concurrency, durability and protocol hardening (`takyonic-storage`, `takyonic-net`)
+
+- Lost updates under snapshot isolation: concurrent group-commit leaders
+  could publish a newer commit timestamp before an older batch reached the
+  MemTable, so new snapshots missed committed versions but still passed
+  first-committer-wins validation. Commit batches are now serialized end to
+  end (validation, WAL append + sync, MemTable apply, publication).
+- Read-write transactions now pin their snapshot like read-only ones, so
+  compaction can no longer discard versions an open transaction (for example
+  a pgwire `BEGIN` block) is still reading. The snapshot timestamp is chosen
+  under the same lock that registers it.
+- Flush keeps frozen MemTables readable until the replacing SSTable is
+  installed (committed rows could disappear mid-flush), rotates the WAL and
+  freezes the MemTable atomically with commit batches, and is serialized
+  with compaction (a concurrent flush's SSTable could drop out of the read
+  path).
+- `install_snapshot` persists the installed state immediately; previously
+  it deleted the old WAL and kept the new state only in memory.
+- The first-committer-wins table is pruned below the low-water mark instead
+  of growing with every key ever written.
+- pgwire rejects every statement after a failure inside an explicit
+  transaction with SQLSTATE `25P02` until `COMMIT` / `ROLLBACK` /
+  `ROLLBACK TO SAVEPOINT` (simple, extended and `COPY`).
+- pgwire, binary TCP and Raft accept loops survive transient `accept()`
+  errors instead of exiting while the listener stays bound (clients hung in
+  the backlog); Raft forces accepted sockets into blocking mode so frames
+  arriving after `accept` are not dropped on platforms that inherit the
+  listener's non-blocking flag.
+- Regression coverage: `takyonic-storage/tests/mvcc_isolation.rs`,
+  `takyonic-storage/tests/durability_races.rs`, new pgwire and Raft TCP
+  tests, and a conflict-table pruning unit test. Workspace tests report 285
+  (default) / 286 (`--features simd`).
 ### Added — v1.1 production wire protocols (`takyonic-query`, `takyonic-net`)
 
 - Pure-`std` SCRAM-SHA-256 authentication (RFC 5802/7677) backed by

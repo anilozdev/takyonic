@@ -1447,7 +1447,7 @@ syntax, savepoint/`DEALLOCATE` session commands, parameter-value-independent
 
 Final workspace verification: `cargo check --workspace`, clippy `-D warnings`,
 rustdoc `-D warnings`, and `cargo tree --workspace` exit `0`, with
-`cargo test --workspace` reporting **274 passed** by default and **275 passed**
+`cargo test --workspace` reporting **285 passed** by default and **286 passed**
 with `--features simd`. The v1.1 SCRAM and COPY suite adds six TCP wire tests;
 RFC vector unit tests cover SHA-256, HMAC-SHA-256, PBKDF2-HMAC-SHA-256 and the
 SCRAM-SHA-256 handshake. Neither `psql` nor `psycopg` is installed locally, so
