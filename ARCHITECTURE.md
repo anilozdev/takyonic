@@ -298,6 +298,35 @@ negative answer. `Compactor` merges overlapping tables, keeps the newest
 version plus versions at/after the low-water mark when a snapshot is pinned,
 and garbage-collects tombstones once no older value can be resurrected.
 
+#### SSTable replacement and the `obsolete-files` journal
+
+SSTables are written to `sst-{id:020}-L{level:02}.sst.tmp`, synced, and
+renamed to their final name, so a final name always denotes a complete table
+(stray `.tmp` files are deleted at startup). Compaction and snapshot
+installation replace files: before the replacement SSTable can appear, a
+record is appended to the `obsolete-files` journal in the database directory.
+The journal is rewritten atomically (`obsolete-files.tmp`, sync, rename,
+directory sync on Unix) and removed when empty. One UTF-8 line per record:
+
+```text
+<output-sst-name> \t <wal-segment-upper-bound | '-'> \t <sst-name>,<sst-name>,...
+```
+
+A record is conditional on its output. If the output file exists, every
+listed SSTable and every WAL segment with id <= the bound is obsolete: it is
+never loaded or replayed, and it is deleted. If the output does not exist
+(a crash before the rename) the record is void and the inputs stay
+authoritative. Startup resolves the journal before replaying the WAL or
+loading SSTables; flushes and compactions retry pending deletions. Records
+are dropped once all their files are gone, so a deletion that fails (for
+example on Windows while another handle holds the file open) can never bring
+compacted-away versions or tombstoned rows back after a restart. If a
+superseded WAL segment still cannot be deleted at startup, opening fails
+rather than replaying it. Names are
+bare file names; a journal line containing a path separator is rejected as
+corruption. `StorageEngine::set_file_remover` replaces the deletion hook for
+fault-injection tests.
+
 #### Bounded LRU block cache
 
 ```text
@@ -1447,7 +1476,7 @@ syntax, savepoint/`DEALLOCATE` session commands, parameter-value-independent
 
 Final workspace verification: `cargo check --workspace`, clippy `-D warnings`,
 rustdoc `-D warnings`, and `cargo tree --workspace` exit `0`, with
-`cargo test --workspace` reporting **285 passed** by default and **286 passed**
+`cargo test --workspace` reporting **290 passed** by default and **291 passed**
 with `--features simd`. The v1.1 SCRAM and COPY suite adds six TCP wire tests;
 RFC vector unit tests cover SHA-256, HMAC-SHA-256, PBKDF2-HMAC-SHA-256 and the
 SCRAM-SHA-256 handshake. Neither `psql` nor `psycopg` is installed locally, so

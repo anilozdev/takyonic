@@ -881,11 +881,17 @@ impl SsTableBuilder {
     }
 
     /// Writes the completed table to `dir/sst-{id}-L{level}.sst`.
+    ///
+    /// The bytes are written to a `.tmp` sibling, synced and then renamed,
+    /// so the final name only ever refers to a complete table. Callers use
+    /// the appearance of the final name as a commit point.
     pub fn finish(mut self, dir: impl AsRef<Path>, id: u64, level: u32) -> Result<SsTableMeta> {
         self.flush_block()?;
         let dir = dir.as_ref();
         fs::create_dir_all(dir)?;
-        let path = dir.join(format!("sst-{id:020}-L{level:02}.sst"));
+        let name = sstable_file_name(id, level);
+        let path = dir.join(&name);
+        let tmp_path = dir.join(format!("{name}{SSTABLE_TMP_SUFFIX}"));
 
         let mut cursor = SSTABLE_HEADER_SIZE as u64;
         for block in &mut self.blocks {
@@ -921,7 +927,7 @@ impl SsTableBuilder {
             .create(true)
             .truncate(true)
             .write(true)
-            .open(&path)?;
+            .open(&tmp_path)?;
         file.write_all(&header)?;
         for block in &self.blocks {
             file.write_all(&block.bytes)?;
@@ -931,6 +937,9 @@ impl SsTableBuilder {
         file.write_all(&file_size.to_le_bytes())?;
         file.write_all(&SSTABLE_FOOTER_MAGIC)?;
         file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp_path, &path)?;
+        crate::obsolete::sync_dir(dir)?;
 
         let block_metas: Vec<BlockMeta> = self
             .blocks
@@ -951,6 +960,14 @@ impl SsTableBuilder {
             self.stats,
         ))
     }
+}
+
+/// Suffix of partially written SSTables; such files are deleted at startup.
+pub const SSTABLE_TMP_SUFFIX: &str = ".tmp";
+
+/// File name of the SSTable with `id` at `level`.
+pub fn sstable_file_name(id: u64, level: u32) -> String {
+    format!("sst-{id:020}-L{level:02}.sst")
 }
 
 impl Default for SsTableBuilder {

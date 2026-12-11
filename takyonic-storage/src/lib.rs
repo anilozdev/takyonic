@@ -18,6 +18,7 @@ pub mod engine;
 pub mod error;
 pub mod memtable;
 pub mod mvcc;
+pub mod obsolete;
 pub mod radix;
 pub mod snapshot;
 pub mod sstable;
@@ -44,13 +45,14 @@ pub use memtable::{
     MVCC_TS_LEN,
 };
 pub use mvcc::{CommitGuard, TransactionId, TransactionKind, TransactionManager};
+pub use obsolete::{FileRemover, StdFileRemover, OBSOLETE_JOURNAL_FILE};
 pub use radix::RadixIndex;
 pub use snapshot::{SnapshotData, SNAPSHOT_MAGIC, SNAPSHOT_VERSION};
 pub use sstable::{
-    BlockIndex, BlockMeta, ScanStats, SsEntry, SsTableBuilder, SsTableMeta, SsTableReader,
-    SsTableStats, ValueSlice, ZoneMap, BLOCK_HEADER_SIZE, BLOCK_MAGIC, DEFAULT_BLOCK_SIZE,
-    LARGE_BLOCK_SIZE, SSTABLE_FOOTER_MAGIC, SSTABLE_FOOTER_SIZE, SSTABLE_HEADER_SIZE,
-    SSTABLE_MAGIC, SSTABLE_VERSION, TOMBSTONE_VALUE_LEN,
+    sstable_file_name, BlockIndex, BlockMeta, ScanStats, SsEntry, SsTableBuilder, SsTableMeta,
+    SsTableReader, SsTableStats, ValueSlice, ZoneMap, BLOCK_HEADER_SIZE, BLOCK_MAGIC,
+    DEFAULT_BLOCK_SIZE, LARGE_BLOCK_SIZE, SSTABLE_FOOTER_MAGIC, SSTABLE_FOOTER_SIZE,
+    SSTABLE_HEADER_SIZE, SSTABLE_MAGIC, SSTABLE_VERSION, TOMBSTONE_VALUE_LEN,
 };
 pub use wal::{
     decode_frame, segment_path, CommittedRecord, GroupCommitConfig, GroupCommitStats, NoDelay,

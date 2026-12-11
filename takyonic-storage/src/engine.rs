@@ -13,10 +13,11 @@ use crate::compress::CompressionCodec;
 use crate::error::{Result, StorageError};
 use crate::memtable::MemTable;
 use crate::mvcc::{TransactionId, TransactionKind, TransactionManager};
+use crate::obsolete::{self, FileRemover, ObsoleteRecord, StdFileRemover};
 use crate::snapshot::SnapshotData;
 use crate::sstable::{
-    SsEntry, SsTableBuilder, SsTableMeta, SsTableReader, SsTableStats, ValueSlice,
-    DEFAULT_BLOCK_SIZE,
+    sstable_file_name, SsEntry, SsTableBuilder, SsTableMeta, SsTableReader, SsTableStats,
+    ValueSlice, DEFAULT_BLOCK_SIZE,
 };
 use crate::wal::{
     CommittedRecord, GroupCommitConfig, GroupCommitStats, SyntheticDelay, WalOp, WalReader,
@@ -209,6 +210,8 @@ struct EngineInner {
     next_table_id: AtomicU64,
     block_cache: Arc<BlockCache>,
     active_writers: AtomicUsize,
+    /// Deletes superseded SSTables and WAL segments (replaceable in tests).
+    remover: Mutex<Arc<dyn FileRemover>>,
 }
 
 /// RAII decrement for the adaptive single-writer detector.
@@ -221,6 +224,14 @@ impl Drop for WriterGuard {
 }
 
 impl EngineInner {
+    fn lock_remover(&self) -> Result<MutexGuard<'_, Arc<dyn FileRemover>>> {
+        self.remover
+            .lock()
+            .map_err(|_| StorageError::InvalidTransactionState {
+                message: "file remover lock poisoned".to_owned(),
+            })
+    }
+
     fn lock_state(&self) -> Result<MutexGuard<'_, EngineState>> {
         self.state
             .lock()
@@ -704,6 +715,21 @@ impl StorageEngine {
         // parameter is retained for API compatibility.
         let dir = path.as_ref().to_path_buf();
         fs::create_dir_all(&dir)?;
+        // Resolve superseded files before anything is loaded: tables listed
+        // in an effective journal record must never be read again, even if
+        // an earlier deletion failed or was interrupted.
+        remove_partial_files(&dir)?;
+        let resolution = obsolete::resolve(&dir, &StdFileRemover)?;
+        if let Some(upto) = resolution.undeleted_wal_upto {
+            // Replaying superseded WAL segments would resurrect replaced
+            // state; refuse to open until they can be deleted.
+            return Err(StorageError::Corruption {
+                reason: format!(
+                    "superseded WAL segments up to {upto} could not be deleted; \
+                     retry once no other process holds them open"
+                ),
+            });
+        }
         let wal_reader = WalReader::open(&dir)?;
         let replay = wal_reader.replay()?;
 
@@ -738,7 +764,10 @@ impl StorageEngine {
             let entry = entry?;
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name.starts_with("sst-") && name.ends_with(".sst") {
+            if name.starts_with("sst-")
+                && name.ends_with(".sst")
+                && !resolution.excluded_tables.contains(name.as_ref())
+            {
                 tables.push(Arc::new(SsTableReader::open_with_cache(
                     entry.path(),
                     Some(Arc::clone(&block_cache)),
@@ -780,6 +809,7 @@ impl StorageEngine {
                 next_table_id: AtomicU64::new(next_table_id),
                 block_cache,
                 active_writers: AtomicUsize::new(0),
+                remover: Mutex::new(Arc::new(StdFileRemover)),
             }),
         })
     }
@@ -793,6 +823,31 @@ impl StorageEngine {
     /// Installs a deterministic I/O latency model in the WAL writer.
     pub fn set_write_delay(&self, delay: Box<dyn crate::wal::WriteDelay>) -> Result<()> {
         self.inner.lock_wal()?.set_delay(delay);
+        Ok(())
+    }
+
+    /// Replaces the hook that deletes superseded SSTables and WAL segments.
+    ///
+    /// Fault-injection tests use this to simulate deletions that fail, e.g.
+    /// on Windows while another process still holds a file open.
+    pub fn set_file_remover(&self, remover: Arc<dyn FileRemover>) -> Result<()> {
+        *self.inner.lock_remover()? = remover;
+        Ok(())
+    }
+
+    /// Number of superseded files whose deletion is still pending.
+    pub fn pending_obsolete_files(&self) -> Result<usize> {
+        Ok(obsolete::load_journal(&self.inner.dir)?
+            .iter()
+            .map(|record| record.tables.len() + usize::from(record.wal_upto.is_some()))
+            .sum())
+    }
+
+    /// Retries pending deletions of superseded files. Callers must hold the
+    /// flush lock so no replacement is in progress.
+    fn retry_obsolete(&self) -> Result<()> {
+        let remover = Arc::clone(&*self.inner.lock_remover()?);
+        obsolete::resolve(&self.inner.dir, remover.as_ref())?;
         Ok(())
     }
 
@@ -840,6 +895,7 @@ impl StorageEngine {
 
     /// Flush body; the caller must hold `flush_lock`.
     fn flush_locked(&self) -> Result<Option<SsTableMeta>> {
+        self.retry_obsolete()?;
         // Rotating the WAL and freezing the MemTable must be atomic with
         // respect to commit batches: a batch whose frames landed in the old
         // segment must also land in the frozen MemTable, otherwise deleting
@@ -912,19 +968,37 @@ impl StorageEngine {
                 .map(|reader| reader.meta().clone())
                 .collect::<Vec<_>>()
         };
+        self.retry_obsolete()?;
         if inputs.is_empty() {
             return Ok(None);
         }
-        let mut compactor = Compactor::new(
+        let output_id = self.inner.next_table_id.load(Ordering::Acquire);
+        let output_name = sstable_file_name(output_id, 1);
+        // Journal the replacement before its output can appear: from the
+        // moment the output exists the inputs are obsolete, even if deleting
+        // them fails, so dropped versions and tombstones cannot resurface.
+        obsolete::append_record(
             &self.inner.dir,
-            self.inner.next_table_id.load(Ordering::Acquire),
-        )
-        .with_compression(self.inner.config.compression);
+            ObsoleteRecord {
+                output: output_name.clone(),
+                wal_upto: None,
+                tables: inputs.iter().filter_map(table_file_name).collect(),
+            },
+        )?;
+        let mut compactor = Compactor::new(&self.inner.dir, output_id)
+            .with_compression(self.inner.config.compression);
         let low_water_mark = self.inner.manager.low_water_mark();
         let keep_base_for_snapshot = self.inner.manager.active_read_count() > 0;
-        let result = compactor.compact(&inputs, low_water_mark, 1, keep_base_for_snapshot)?;
-        let Some(result) = result else {
-            return Ok(None);
+        let result = match compactor.compact(&inputs, low_water_mark, 1, keep_base_for_snapshot) {
+            Ok(Some(result)) => result,
+            Ok(None) => {
+                self.abandon_replacement(&output_name)?;
+                return Ok(None);
+            }
+            Err(error) => {
+                self.abandon_replacement(&output_name)?;
+                return Err(error);
+            }
         };
         self.inner
             .next_table_id
@@ -939,11 +1013,25 @@ impl StorageEngine {
             )?));
             old
         };
-        drop(old_readers); // release Windows file handles before deletion
-        for input in &inputs {
-            fs::remove_file(&input.path)?;
-        }
+        drop(old_readers); // release our file handles before deletion
+                           // Deletes the inputs; failures (e.g. a reader elsewhere still holds a
+                           // file open on Windows) stay journaled and are retried on the next
+                           // flush, compaction or startup.
+        self.retry_obsolete()?;
         Ok(Some(result))
+    }
+
+    /// Removes the journal record of a replacement that did not complete.
+    ///
+    /// If the output reached its final name anyway it is deleted first, so
+    /// the inputs stay authoritative; if that fails the record is kept and
+    /// the (complete) output wins at the next startup.
+    fn abandon_replacement(&self, output_name: &str) -> Result<()> {
+        let path = self.inner.dir.join(output_name);
+        if path.exists() && fs::remove_file(&path).is_err() {
+            return Ok(());
+        }
+        obsolete::discard_record(&self.inner.dir, output_name)
     }
 
     /// Exports a deterministic, CRC32-verified image of all live keys at the
@@ -983,35 +1071,66 @@ impl StorageEngine {
                 message: "commit pipeline lock poisoned".to_owned(),
             }
         })?;
-        // Rotate to a fresh WAL segment and delete all older segments.
-        let old_segment = self.inner.lock_wal()?.rotate()? - 1;
-        WalWriter::delete_segments_up_to(&self.inner.dir, old_segment)?;
-        self.inner.lock_wal()?.set_next_lsn(1);
-
+        self.retry_obsolete()?;
+        // New commits go to a fresh WAL segment; every older segment and every
+        // current SSTable describes the state being replaced.
+        let old_segment = self.inner.lock_wal()?.rotate()?.saturating_sub(1);
+        let output_id = self.inner.next_table_id.fetch_add(1, Ordering::AcqRel);
+        let output_name = sstable_file_name(output_id, 0);
+        let old_tables = {
+            let state = self.inner.lock_state()?;
+            state
+                .tables
+                .iter()
+                .filter_map(|reader| table_file_name(reader.meta()))
+                .collect::<Vec<_>>()
+        };
+        // The snapshot SSTable appearing under its final name is the commit
+        // point: from then on the old tables and WAL segments are obsolete,
+        // and before it a crash leaves the previous state intact.
+        obsolete::append_record(
+            &self.inner.dir,
+            ObsoleteRecord {
+                output: output_name.clone(),
+                wal_upto: Some(old_segment),
+                tables: old_tables,
+            },
+        )?;
+        let mut entries = snapshot.entries.iter().collect::<Vec<_>>();
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
+        let mut builder =
+            SsTableBuilder::with_codec(DEFAULT_BLOCK_SIZE, self.inner.config.compression);
+        for (lsn, (key, value)) in (1_u64..).zip(entries) {
+            builder.add(key, Some(value), snapshot.read_ts, lsn);
+        }
+        let reader = match builder
+            .finish(&self.inner.dir, output_id, 0)
+            .and_then(|meta| {
+                SsTableReader::open_with_cache(
+                    &meta.path,
+                    Some(Arc::clone(&self.inner.block_cache)),
+                )
+            }) {
+            Ok(reader) => Arc::new(reader),
+            Err(error) => {
+                self.abandon_replacement(&output_name)?;
+                return Err(error);
+            }
+        };
         let old = {
             let mut state = self.inner.lock_state()?;
             let old = std::mem::take(&mut *state);
-            for (lsn, (key, value)) in (1_u64..).zip(snapshot.entries.iter()) {
-                state.active.put(key, value, snapshot.read_ts, lsn);
-            }
+            state.tables.push(reader);
             old
         };
-        let files: Vec<PathBuf> = old
-            .tables
-            .iter()
-            .map(|reader| reader.path().to_path_buf())
-            .collect();
-        drop(old);
-        for path in files {
-            let _ = fs::remove_file(path);
-        }
+        self.inner.lock_wal()?.set_next_lsn(1);
         self.inner.block_cache.clear()?;
         self.inner.manager.observe_commit_ts(snapshot.read_ts);
         drop(pipeline);
-        // The installed state exists only in the MemTable and the WAL segments
-        // that described the old state are gone: persist it immediately so an
-        // abrupt restart cannot lose the snapshot.
-        self.flush_locked()?;
+        drop(old);
+        // Delete the superseded tables and WAL segments (or keep them
+        // journaled for a later retry if deletion fails).
+        self.retry_obsolete()?;
         Ok(snapshot.read_ts)
     }
 
@@ -1378,6 +1497,29 @@ pub fn merge_entries(entries: &[SsEntry], read_ts: u64) -> Vec<SsEntry> {
         }
     }
     best.into_values().collect()
+}
+
+/// Bare file name of an SSTable, as recorded in the obsolete-files journal.
+fn table_file_name(meta: &SsTableMeta) -> Option<String> {
+    meta.path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+}
+
+/// Deletes leftovers of interrupted atomic writes (`*.tmp` siblings of
+/// SSTables and of the obsolete-files journal); they were never visible.
+fn remove_partial_files(dir: &Path) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.ends_with(crate::sstable::SSTABLE_TMP_SUFFIX)
+            && (name.starts_with("sst-") || name.starts_with(obsolete::OBSOLETE_JOURNAL_FILE))
+        {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
