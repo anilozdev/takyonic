@@ -500,6 +500,12 @@ impl Statement {
                 | StatementKind::SetOp { .. }
                 | StatementKind::Show { .. }
                 | StatementKind::Explain { .. }
+                | StatementKind::Copy {
+                    spec: CopySpec {
+                        direction: CopyDirection::ToStdout,
+                        ..
+                    },
+                }
         )
     }
 }
@@ -633,6 +639,56 @@ pub enum AlterAction {
     },
 }
 
+/// Direction of a PostgreSQL `COPY` statement.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CopyDirection {
+    /// `COPY table FROM STDIN`: stream rows into the table.
+    FromStdin,
+    /// `COPY (query) TO STDOUT`: stream rows out to the client.
+    ToStdout,
+}
+
+/// Row format used by `COPY`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CopyFormat {
+    /// PostgreSQL TEXT format (backslash escapes, tab delimiter).
+    Text,
+    /// RFC 4180 CSV format (quoted fields, comma delimiter).
+    Csv,
+}
+
+/// Fully resolved `COPY` options (PostgreSQL defaults are filled by the parser).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CopyOptions {
+    /// Row format.
+    pub format: CopyFormat,
+    /// Field delimiter (one byte in wire protocols).
+    pub delimiter: String,
+    /// String representing SQL NULL.
+    pub null: String,
+    /// Whether a header row is present / emitted.
+    pub header: bool,
+    /// Quote character (CSV).
+    pub quote: String,
+    /// Escape character (CSV).
+    pub escape: String,
+}
+
+/// Owned description of a `COPY` statement for the wire layer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CopySpec {
+    /// Import or export.
+    pub direction: CopyDirection,
+    /// Target/source table name (`""` for query sources).
+    pub table: String,
+    /// Explicit column list, in COPY order.
+    pub columns: Vec<String>,
+    /// Inner query text for `COPY (SELECT ...) TO STDOUT`.
+    pub query: Option<String>,
+    /// Formatting options.
+    pub options: CopyOptions,
+}
+
 /// All TQL statement bodies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StatementKind {
@@ -650,6 +706,11 @@ pub enum StatementKind {
         uniques: ListId<ListId<String>>,
         /// `IF NOT EXISTS` was supplied.
         if_not_exists: bool,
+    },
+    /// `COPY table [(columns)] FROM STDIN` or `COPY (query) TO STDOUT`.
+    Copy {
+        /// Fully parsed, owned COPY description.
+        spec: CopySpec,
     },
     /// `SAVEPOINT name` (no-op for Takyonic's single-snapshot sessions).
     Savepoint {
@@ -899,6 +960,12 @@ impl StatementKind {
                 | Self::Unrelate { .. }
                 | Self::Backup { .. }
                 | Self::Restore { .. }
+                | Self::Copy {
+                    spec: CopySpec {
+                        direction: CopyDirection::FromStdin,
+                        ..
+                    },
+                }
         )
     }
 }

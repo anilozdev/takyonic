@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — v1.1 production wire protocols (`takyonic-query`, `takyonic-net`)
+
+- Pure-`std` SCRAM-SHA-256 authentication (RFC 5802/7677) backed by
+  hand-written SHA-256, HMAC-SHA-256, PBKDF2-HMAC-SHA-256, Base64 and
+  constant-time comparison in `takyonic-net/src/auth.rs`. Verifiers are stored
+  under `_sys/auth/users/{username}`; plaintext passwords are never persisted.
+- `CREATE USER|ROLE` / `ALTER USER|ROLE ... WITH PASSWORD`, plus
+  `--auth <trust|scram-sha-256>`, `--password` and `--password-env` on the CLI
+  and `PgServer::with_auth`. Authentication failures use SQLSTATE `28P01`.
+- Parser/AST and wire streaming for `COPY ... FROM STDIN` / `COPY ... TO STDOUT`
+  in TEXT and CSV with `FORMAT`, `DELIMITER`, `NULL`, `HEADER`, `QUOTE`,
+  `ESCAPE`, multi-frame `CopyData`, RFC 4180 quoting, atomic MVCC rollback on
+  `CopyFail`/malformed rows, and SQLSTATE `25006` in `READ ONLY` transactions.
+- RFC vector unit tests and six TCP integration tests in
+  `takyonic-net/tests/v1_1_protocols.rs`. Workspace tests now report 274
+  (default) / 275 (`--features simd`); neither `psql` nor `psycopg` is installed
+  locally, so the optional live-client smoke check was skipped.
+
 ### Fixed — SQLAlchemy 2.0 ORM compatibility
 - Parse now accepts SQLAlchemy-style DDL (`SERIAL`, `INTEGER`, `VARCHAR`,
   `DOUBLE PRECISION`, inline `PRIMARY KEY (...)` / `UNIQUE (...)`), PostgreSQL

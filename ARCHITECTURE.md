@@ -530,6 +530,12 @@ falls back to the Phase 3 plans.
 ```text
 statement   := EXPLAIN statement
              | BACKUP [DATABASE] TO expr | RESTORE [DATABASE] FROM expr
+              | CREATE USER|ROLE ident WITH PASSWORD 'secret'
+              | ALTER USER|ROLE ident WITH PASSWORD 'secret'
+              | COPY ident [(col,...)] FROM STDIN [[WITH] (options)]
+              | COPY (query) TO STDOUT [[WITH] (options)]
+option        := FORMAT text|csv | DELIMITER char | NULL string
+               | HEADER [true|false] | QUOTE char | ESCAPE char
              | CREATE TABLE [IF NOT EXISTS] ident [STRICT|HYBRID|FLEXIBLE] '(' field (',' field)* ')'
              | DROP TABLE [IF EXISTS] ident | TRUNCATE [TABLE] ident
              | ALTER TABLE ident (ADD COLUMN [IF NOT EXISTS] ident ident [NOT NULL] [DEFAULT literal]
@@ -920,6 +926,8 @@ query can be parsed, executed, and freed with a single arena `reset()`.
 #### `_sys/` catalog and statistics keys (implemented in Phase 3)
 
 ```text
+_sys/auth/users/{username}        -> [b"TKSCRAM1"][iterations u32 BE]
+                                      [salt 16 B][stored_key 32 B][server_key 32 B]
 _sys/catalog/next_id              -> u32 LE next TableId
 _sys/catalog/table/{name}         -> [b"QTBL"][version u8][mode u8][table_id u32 LE]
                                      [field_count u32 LE]
@@ -1093,6 +1101,79 @@ point exposes every Simple (`Q`) and Extended (`P`/`B`/`D`/`E`/`C`/`H`/`S`)
 decoder for deterministic mutation tests. `Cursor::take` bounds every field
 with checked addition, `length_prefixed` rejects negative lengths, and
 `Parse`/`Bind` reject negative count prefixes before reserving capacity.
+
+#### PostgreSQL v3 SCRAM-SHA-256 authentication (v1.1)
+
+`--auth trust` (default) keeps the plain `AuthenticationOk` startup flow. With
+`--auth scram-sha-256`, `--password` / `--password-env` bootstrap the `postgres`
+verifier at server start; `CREATE USER` / `ALTER USER` write verifiers at any
+time via a read-write MVCC transaction.
+
+```text
+client -> StartupMessage [len][196608]["user\0" user "\0" ... "\0"]
+server -> AuthenticationSASL       'R' [len][10 i32]["SCRAM-SHA-256\0\0"]
+client -> SASLInitialResponse      'p' [len]["SCRAM-SHA-256\0"][i32 n][n,,n=user,r=nonce]
+server -> AuthenticationSASLContinue 'R' [len][11 i32]["r=<nonce+nonce>,s=<b64 salt>,i=4096"]
+client -> SASLResponse             'p' [len]["c=biws,r=<nonce>,p=<b64 ClientProof>"]
+server -> AuthenticationSASLFinal  'R' [len][12 i32]["v=<b64 ServerSignature>"]
+server -> AuthenticationOk         'R' [len][0 i32]
+server -> ParameterStatus 'S' / BackendKeyData 'K' / ReadyForQuery 'Z'
+```
+
+`AuthMessage = client-first-bare + "," + server-first + "," +
+client-final-without-proof`. `SaltedPassword = PBKDF2-HMAC-SHA-256(password,
+salt, iterations)`, `ClientKey = HMAC(SaltedPassword, "Client Key")`,
+`StoredKey = SHA256(ClientKey)`, `ServerKey = HMAC(SaltedPassword, "Server
+Key")`, `ClientProof = ClientKey XOR HMAC(StoredKey, AuthMessage)`, and
+`ServerSignature = HMAC(ServerKey, AuthMessage)`. The server XORs the received
+proof with its own `ClientSignature` and compares `SHA256(recovered_key)` to
+`StoredKey` with a constant-time `ct_eq`. Unknown users, malformed SASL
+payloads, nonce/channel-binding mismatches and invalid proofs return
+`ErrorResponse` with SQLSTATE `28P01` and close the socket.
+
+```text
+ScramVerifier (92 bytes, stored under _sys/auth/users/{username}):
+  0..8    MAGIC = b"TKSCRAM1"
+  8..12   ITERATIONS (u32 BE, default 4096)
+  12..28  SALT (16 bytes)
+  28..60  STORED_KEY (32 bytes = SHA256(ClientKey))
+  60..92  SERVER_KEY (32 bytes = HMAC(SaltedPassword, "Server Key"))
+```
+
+No plaintext password is ever persisted. `takyonic-net/src/auth.rs` implements
+SHA-256 (RFC 6234), HMAC (RFC 2104), PBKDF2 (RFC 2898), Base64 (RFC 4648) and
+SCRAM name/attribute encoding entirely in safe `std`; nonces mix
+`/dev/urandom` (when readable), two fresh `RandomState` hashers, wall-clock and
+monotonic time, thread ID and an `AtomicU64` counter through SHA-256.
+
+#### PostgreSQL v3 COPY bulk streaming (v1.1)
+
+```text
+COPY FROM STDIN:
+client -> Simple Query 'Q' ["COPY table (cols) FROM STDIN [WITH (options)]\0"]
+server -> CopyInResponse  'G' [i8 format=0][i16 column_count][i16 format...]*
+client -> CopyData        'd' [payload]*   (lines/quoted fields may span frames)
+client -> CopyDone        'c' | CopyFail 'f' [reason\0]
+server -> CommandComplete 'C' ["COPY n\0"] + ReadyForQuery 'Z'
+
+COPY TO STDOUT:
+client -> Simple Query 'Q' ["COPY (SELECT ...) TO STDOUT [WITH (options)]\0"]
+server -> CopyOutResponse 'H' [i8 format=0][i16 column_count][i16 format...]*
+server -> CopyData        'd' [row bytes]* (header first when HEADER true)
+server -> CopyDone        'c' + CommandComplete 'C' + ReadyForQuery 'Z'
+```
+
+Options: `FORMAT text|csv`, `DELIMITER` (tab / comma), `NULL` (`\N` / empty),
+`HEADER [true|false]`, `QUOTE` (`"`), `ESCAPE` (`"`). TEXT input decodes
+`\t`/`\n`/`\r`/`\\` backslash escapes; CSV input is an RFC 4180 state machine
+supporting quoted commas, quoted newlines and doubled-quote escapes. Rows are
+typed against `TableMeta` fields and inserted through one caller-owned or
+implicit MVCC transaction using `INSERT ... VALUES ($1..$n)` so secondary,
+graph, FTS and HNSW indexes are maintained atomically. `CopyFail`, bad field
+counts, type errors and constraint failures roll back all COPY rows (implicit
+transactions drop the uncommitted transaction; explicit ones enter failed
+transaction state `'E'`). `COPY FROM STDIN` in a `READ ONLY` transaction returns
+SQLSTATE `25006`.
 
 #### PostgreSQL v3 extended query flow
 
@@ -1365,8 +1446,12 @@ syntax, savepoint/`DEALLOCATE` session commands, parameter-value-independent
 `Parse`, canonical integer record keys for `ON CONFLICT`, and typed result OIDs.
 
 Final workspace verification: `cargo check --workspace`, clippy `-D warnings`,
-and `cargo tree --workspace` exit `0`, with `cargo test --workspace` reporting
-**260 passed** by default and **261 passed** with `--features simd`.
+rustdoc `-D warnings`, and `cargo tree --workspace` exit `0`, with
+`cargo test --workspace` reporting **274 passed** by default and **275 passed**
+with `--features simd`. The v1.1 SCRAM and COPY suite adds six TCP wire tests;
+RFC vector unit tests cover SHA-256, HMAC-SHA-256, PBKDF2-HMAC-SHA-256 and the
+SCRAM-SHA-256 handshake. Neither `psql` nor `psycopg` is installed locally, so
+the optional live-client smoke check was skipped.
 
 ---
 

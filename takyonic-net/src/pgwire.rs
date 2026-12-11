@@ -11,9 +11,11 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use takyonic_query::{
-    Decimal, QueryError, QueryResult, SessionCommand, Timestamp, Transaction, Value,
+    CopyDirection, CopyFormat, CopyOptions, CopySpec, Decimal, FieldType, QueryError, QueryResult,
+    SessionCommand, Timestamp, Transaction, Value,
 };
 
+use crate::auth;
 use crate::embedded::Takyonic;
 use crate::error::{NetError, Result};
 
@@ -62,6 +64,48 @@ impl Default for PgConfig {
     }
 }
 
+/// PostgreSQL client authentication mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthMode {
+    /// No password exchange (the default, preserving existing workflows).
+    Trust,
+    /// RFC 5802 / RFC 7677 SCRAM-SHA-256 SASL exchange.
+    ScramSha256,
+}
+
+/// Authentication settings for a [`PgServer`].
+#[derive(Clone, Debug)]
+pub struct AuthConfig {
+    /// Selected authentication mode.
+    pub mode: AuthMode,
+    /// Optional bootstrap password for the `postgres` user.
+    ///
+    /// Used by the CLI when `--password` / `--password-env` is supplied so a
+    /// SCRAM server can be started with a usable credential. The plaintext is
+    /// derived into a verifier at `start()` and never persisted.
+    pub password: Option<String>,
+}
+
+impl AuthConfig {
+    /// Creates the default trust-mode configuration.
+    #[must_use]
+    pub fn trust() -> Self {
+        Self {
+            mode: AuthMode::Trust,
+            password: None,
+        }
+    }
+
+    /// Creates a SCRAM-SHA-256 configuration with an optional bootstrap password.
+    #[must_use]
+    pub fn scram(password: Option<String>) -> Self {
+        Self {
+            mode: AuthMode::ScramSha256,
+            password,
+        }
+    }
+}
+
 /// PostgreSQL wire-protocol server.
 pub struct PgServer {
     config: PgConfig,
@@ -69,6 +113,7 @@ pub struct PgServer {
     listener: TcpListener,
     shutdown: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+    auth: AuthConfig,
 }
 
 impl PgServer {
@@ -82,7 +127,15 @@ impl PgServer {
             listener,
             shutdown: Arc::new(AtomicBool::new(false)),
             worker: None,
+            auth: AuthConfig::trust(),
         })
+    }
+
+    /// Selects client authentication. Call before [`Self::start`].
+    #[must_use]
+    pub fn with_auth(mut self, auth: AuthConfig) -> Self {
+        self.auth = auth;
+        self
     }
 
     /// Bound address.
@@ -95,10 +148,16 @@ impl PgServer {
         if self.worker.is_some() {
             return Ok(());
         }
+        if self.auth.mode == AuthMode::ScramSha256 {
+            if let Some(password) = &self.auth.password {
+                auth::store_password(&self.db, "postgres", password)?;
+            }
+        }
         let listener = self.listener.try_clone()?;
         let db = self.db.clone();
         let shutdown = Arc::clone(&self.shutdown);
         let timeout = self.config.timeout;
+        let auth_config = self.auth.clone();
         self.worker = Some(
             thread::Builder::new()
                 .name("takyonic-pg".into())
@@ -108,9 +167,12 @@ impl PgServer {
                             Ok((stream, _)) => {
                                 let db = db.clone();
                                 let shutdown = Arc::clone(&shutdown);
+                                let client_auth = auth_config.clone();
                                 let _ = thread::Builder::new()
                                     .name("takyonic-pg-client".into())
-                                    .spawn(move || serve(stream, db, shutdown, timeout));
+                                    .spawn(move || {
+                                        serve(stream, db, shutdown, timeout, client_auth)
+                                    });
                             }
                             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                                 thread::sleep(Duration::from_millis(5));
@@ -265,17 +327,79 @@ fn read_exact(stream: &mut TcpStream, len: usize) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-fn startup_ok(stream: &mut TcpStream) -> Result<()> {
+/// Reads one framed frontend message (tag byte + i32 length + body).
+fn read_frontend_message(stream: &mut TcpStream) -> Result<(u8, Vec<u8>)> {
+    let tag = read_exact(stream, 1)?[0];
+    let declared = get_i32(&read_exact(stream, 4)?)?;
+    if !(4..=MAX_PG_MESSAGE_BYTES as i32).contains(&declared) {
+        return Err(NetError::Pg {
+            message: "invalid frontend message length".into(),
+        });
+    }
+    let body = read_exact(stream, (declared as usize) - 4)?;
+    Ok((tag, body))
+}
+
+/// Failure while negotiating startup / SASL authentication.
+#[derive(Debug)]
+enum StartupError {
+    /// Transport or protocol violation; the caller sends a generic error.
+    Protocol(NetError),
+    /// Invalid credentials; the caller sends SQLSTATE `28P01`.
+    InvalidPassword(String),
+}
+
+impl From<NetError> for StartupError {
+    fn from(error: NetError) -> Self {
+        Self::Protocol(error)
+    }
+}
+
+impl From<std::io::Error> for StartupError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Protocol(NetError::Io(error))
+    }
+}
+
+/// Extracts a NUL-terminated startup parameter (e.g. `user`).
+fn startup_parameter(body: &[u8], key: &str) -> Option<String> {
+    if body.len() < 4 {
+        return None;
+    }
+    let mut parts = body[4..].split(|byte| *byte == 0);
+    while let Some(name) = parts.next() {
+        if name.is_empty() {
+            return None;
+        }
+        if name.eq_ignore_ascii_case(key.as_bytes()) {
+            let value = parts.next()?;
+            return Some(String::from_utf8_lossy(value).into_owned());
+        }
+        let _ = parts.next();
+    }
+    None
+}
+
+/// Performs the v3 startup exchange and SASL authentication.
+///
+/// Returns the authenticated user name. Trust mode preserves the original
+/// `AuthenticationOk` flow byte-for-byte for existing clients and tests.
+fn startup(
+    stream: &mut TcpStream,
+    db: &Takyonic,
+    config: &AuthConfig,
+) -> std::result::Result<String, StartupError> {
     // libpq and its bindings (psycopg, psql, JDBC, ...) probe encryption
     // before sending the real StartupMessage. PostgreSQL answers each probe
     // with one bare `N` byte; returning an ErrorResponse here aborts the
     // connection during the SSL exchange.
-    let code = loop {
+    let (code, body) = loop {
         let len = get_i32(&read_exact(stream, 4)?)? as usize;
         if !(8..=1024 * 1024).contains(&len) {
             return Err(NetError::Pg {
                 message: "invalid startup length".into(),
-            });
+            }
+            .into());
         }
         let body = read_exact(stream, len - 4)?;
         let code = get_i32(&body[..4])? as u32;
@@ -283,22 +407,141 @@ fn startup_ok(stream: &mut TcpStream) -> Result<()> {
             if len != 8 {
                 return Err(NetError::Pg {
                     message: "invalid encryption request length".into(),
-                });
+                }
+                .into());
             }
             stream.write_all(b"N")?;
             stream.flush()?;
             continue;
         }
-        break code;
+        break (code, body);
     };
     if code != PG_VERSION_3 {
         return Err(NetError::Pg {
             message: "unsupported protocol version".into(),
-        });
+        }
+        .into());
     }
-    let mut auth = Vec::new();
-    put_i32(&mut auth, 0);
-    stream.write_all(&message(b'R', &auth))?;
+    let user = startup_parameter(&body, "user").unwrap_or_else(|| "postgres".to_owned());
+
+    if config.mode == AuthMode::ScramSha256 {
+        let mut challenge = Vec::new();
+        put_i32(&mut challenge, 10);
+        challenge.extend_from_slice(b"SCRAM-SHA-256\0\0");
+        stream.write_all(&message(b'R', &challenge))?;
+        stream.flush()?;
+
+        let (tag, initial_response) = read_frontend_message(stream)?;
+        if tag != b'p' {
+            return Err(StartupError::InvalidPassword(user));
+        }
+        let (initial_bare, channel_bound) = {
+            let mut cursor = Cursor::new(&initial_response);
+            let mechanism = cursor.cstring()?;
+            if mechanism != "SCRAM-SHA-256" {
+                return Err(StartupError::InvalidPassword(user));
+            }
+            let response_len = cursor.i32()?;
+            if response_len < 0 {
+                return Err(StartupError::InvalidPassword(user));
+            }
+            let payload = cursor.take(response_len as usize)?;
+            cursor.finish()?;
+            let channel_bound = payload.starts_with(b"y,,");
+            let bare = auth::strip_gs2_header(payload)
+                .map_err(|_| StartupError::InvalidPassword(user.clone()))?;
+            let attributes = auth::parse_scram_attributes(bare)
+                .map_err(|_| StartupError::InvalidPassword(user.clone()))?;
+            let client_user = auth::scram_attribute(&attributes, 'n')
+                .ok_or_else(|| StartupError::InvalidPassword(user.clone()))?;
+            let client_user = auth::sasl_name_unescape(client_user)
+                .map_err(|_| StartupError::InvalidPassword(user.clone()))?;
+            if client_user != user {
+                return Err(StartupError::InvalidPassword(user));
+            }
+            let nonce = auth::scram_attribute(&attributes, 'r')
+                .ok_or_else(|| StartupError::InvalidPassword(user.clone()))?;
+            if nonce.is_empty() {
+                return Err(StartupError::InvalidPassword(user));
+            }
+            (bare.to_vec(), channel_bound)
+        };
+        let attributes = auth::parse_scram_attributes(&initial_bare)
+            .map_err(|_| StartupError::InvalidPassword(user.clone()))?;
+        let client_nonce = auth::scram_attribute(&attributes, 'r')
+            .ok_or_else(|| StartupError::InvalidPassword(user.clone()))?
+            .to_owned();
+        let verifier = auth::load_verifier(db, &user)?
+            .ok_or_else(|| StartupError::InvalidPassword(user.clone()))?;
+        let nonce = format!("{client_nonce}{}", auth::generate_nonce());
+        let server_first = format!(
+            "r={nonce},s={},i={}",
+            auth::base64_encode(&verifier.salt),
+            verifier.iterations
+        );
+        let mut continue_body = Vec::new();
+        put_i32(&mut continue_body, 11);
+        continue_body.extend_from_slice(server_first.as_bytes());
+        stream.write_all(&message(b'R', &continue_body))?;
+        stream.flush()?;
+
+        let (tag, final_response) = read_frontend_message(stream)?;
+        if tag != b'p' {
+            return Err(StartupError::InvalidPassword(user));
+        }
+        let (final_bare, proof) = {
+            let final_text = std::str::from_utf8(&final_response)
+                .map_err(|_| StartupError::InvalidPassword(user.clone()))?;
+            let attributes = auth::parse_scram_attributes(&final_response)
+                .map_err(|_| StartupError::InvalidPassword(user.clone()))?;
+            let proof_text = auth::scram_attribute(&attributes, 'p')
+                .ok_or_else(|| StartupError::InvalidPassword(user.clone()))?;
+            let proof_bytes = auth::base64_decode(proof_text.as_bytes())
+                .map_err(|_| StartupError::InvalidPassword(user.clone()))?;
+            if proof_bytes.len() != auth::SHA256_LEN {
+                return Err(StartupError::InvalidPassword(user));
+            }
+            let mut proof = [0_u8; auth::SHA256_LEN];
+            proof.copy_from_slice(&proof_bytes);
+            let proof_position = final_text
+                .rfind(",p=")
+                .ok_or_else(|| StartupError::InvalidPassword(user.clone()))?;
+            (&final_response[..proof_position], proof)
+        };
+        let attributes = auth::parse_scram_attributes(final_bare)
+            .map_err(|_| StartupError::InvalidPassword(user.clone()))?;
+        let response_nonce = auth::scram_attribute(&attributes, 'r')
+            .ok_or_else(|| StartupError::InvalidPassword(user.clone()))?;
+        if response_nonce != nonce {
+            return Err(StartupError::InvalidPassword(user));
+        }
+        let channel_binding = auth::scram_attribute(&attributes, 'c')
+            .ok_or_else(|| StartupError::InvalidPassword(user.clone()))?;
+        let expected_binding = if channel_bound { "eSws" } else { "biws" };
+        if channel_binding != expected_binding {
+            return Err(StartupError::InvalidPassword(user));
+        }
+        let mut auth_message =
+            Vec::with_capacity(initial_bare.len() + server_first.len() + final_bare.len() + 2);
+        auth_message.extend_from_slice(&initial_bare);
+        auth_message.push(b',');
+        auth_message.extend_from_slice(server_first.as_bytes());
+        auth_message.push(b',');
+        auth_message.extend_from_slice(final_bare);
+        let signature = verifier
+            .verify_proof(&auth_message, &proof)
+            .map_err(|_| StartupError::InvalidPassword(user.clone()))?;
+        let mut final_body = Vec::new();
+        put_i32(&mut final_body, 12);
+        final_body.extend_from_slice(b"v=");
+        final_body.extend_from_slice(auth::base64_encode(&signature).as_bytes());
+        stream.write_all(&message(b'R', &final_body))?;
+        stream.flush()?;
+    }
+
+    let mut auth_ok = Vec::new();
+    put_i32(&mut auth_ok, 0);
+    stream.write_all(&message(b'R', &auth_ok))?;
     let mut status = cstring("server_version");
     status.extend_from_slice(concat!("takyonic-", env!("CARGO_PKG_VERSION"), "\0").as_bytes());
     stream.write_all(&message(b'S', &status))?;
@@ -308,7 +551,7 @@ fn startup_ok(stream: &mut TcpStream) -> Result<()> {
     stream.write_all(&message(b'K', &key))?;
     stream.write_all(&ready())?;
     stream.flush()?;
-    Ok(())
+    Ok(user)
 }
 
 // ---------------------------------------------------------------------------
@@ -1138,6 +1381,11 @@ fn execute_statement(
     db: &Takyonic,
     session: &mut PgSession,
 ) -> Result<QueryResult> {
+    if params.is_empty() {
+        if let Some(result) = auth::maybe_execute_user_management(db, sql)? {
+            return Ok(result);
+        }
+    }
     if let Some(command) = db.engine().session_command(sql)? {
         return match command {
             SessionCommand::Set { name, value, .. } => {
@@ -1635,14 +1883,556 @@ fn fail(stream: &mut TcpStream, session: &mut PgSession, error: &NetError) -> Re
     Ok(())
 }
 
-fn serve(mut stream: TcpStream, db: Takyonic, shutdown: Arc<AtomicBool>, timeout: Duration) {
+// ---------------------------------------------------------------------------
+// PostgreSQL COPY FROM STDIN / COPY TO STDOUT streaming
+// ---------------------------------------------------------------------------
+
+/// Converts one COPY field into a typed `Value`.
+fn copy_field_value(text: Option<String>, field_type: FieldType) -> Result<Value> {
+    let Some(text) = text else {
+        return Ok(Value::Null);
+    };
+    match field_type {
+        FieldType::Null => Ok(Value::Null),
+        FieldType::Bool => match text.to_ascii_lowercase().as_str() {
+            "true" | "t" | "1" => Ok(Value::Bool(true)),
+            "false" | "f" | "0" => Ok(Value::Bool(false)),
+            _ => Err(NetError::Pg {
+                message: format!("invalid boolean COPY field: {text}"),
+            }),
+        },
+        FieldType::Int64 => text
+            .parse::<i64>()
+            .map(Value::Int64)
+            .map_err(|error| NetError::Pg {
+                message: format!("invalid integer COPY field '{text}': {error}"),
+            }),
+        FieldType::Float64 => {
+            text.parse::<f64>()
+                .map(Value::Float64)
+                .map_err(|error| NetError::Pg {
+                    message: format!("invalid float COPY field '{text}': {error}"),
+                })
+        }
+        FieldType::Decimal => decimal_from_text(&text).map(Value::Decimal),
+        FieldType::Timestamp => {
+            if let Some(nanos) = timestamp_text_to_nanos(&text) {
+                Ok(Value::Timestamp(Timestamp::from_nanos(nanos)))
+            } else {
+                text.parse::<i64>()
+                    .map(|nanos| Value::Timestamp(Timestamp::from_nanos(nanos)))
+                    .map_err(|_| NetError::Pg {
+                        message: format!("invalid timestamp COPY field: {text}"),
+                    })
+            }
+        }
+        FieldType::String => Ok(Value::String(text)),
+        FieldType::Bytes => Ok(Value::Bytes(text.into_bytes())),
+        FieldType::RecordId | FieldType::Vector => Ok(Value::String(text)),
+    }
+}
+
+/// Resolves a COPY field's null marker, considering CSV's quoted-empty rule.
+fn copy_field_text(bytes: &[u8], null: &str, quoted: bool) -> Option<String> {
+    let text = String::from_utf8_lossy(bytes).into_owned();
+    if text == null && (!null.is_empty() || !quoted) {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+/// Parses PostgreSQL TEXT-format COPY payloads (backslash escapes included).
+fn copy_parse_text(input: &[u8], options: &CopyOptions) -> Result<Vec<Vec<Option<String>>>> {
+    let delimiter = options
+        .delimiter
+        .as_bytes()
+        .first()
+        .copied()
+        .unwrap_or(b'\t');
+    let mut rows = Vec::new();
+    for line in input.split(|byte| *byte == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        let mut fields = Vec::new();
+        let mut current = Vec::with_capacity(line.len());
+        let mut index = 0;
+        while index < line.len() {
+            if line[index] == b'\\' && index + 1 < line.len() {
+                match line[index + 1] {
+                    b't' => current.push(b'\t'),
+                    b'n' => current.push(b'\n'),
+                    b'r' => current.push(b'\r'),
+                    b'b' => current.push(0x08),
+                    b'f' => current.push(0x0c),
+                    b'v' => current.push(0x0b),
+                    other => {
+                        current.push(b'\\');
+                        current.push(other);
+                    }
+                }
+                index += 2;
+            } else if line[index] == delimiter {
+                fields.push(copy_field_text(&current, &options.null, false));
+                current.clear();
+                index += 1;
+            } else {
+                current.push(line[index]);
+                index += 1;
+            }
+        }
+        fields.push(copy_field_text(&current, &options.null, false));
+        rows.push(fields);
+    }
+    Ok(rows)
+}
+
+/// Parses RFC 4180 CSV COPY payloads, including quoted delimiters/newlines.
+fn copy_parse_csv(input: &[u8], options: &CopyOptions) -> Result<Vec<Vec<Option<String>>>> {
+    let delimiter = options
+        .delimiter
+        .as_bytes()
+        .first()
+        .copied()
+        .unwrap_or(b',');
+    let quote = options.quote.as_bytes().first().copied().unwrap_or(b'"');
+    let escape = options.escape.as_bytes().first().copied().unwrap_or(quote);
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut field = Vec::new();
+    let mut quoted = false;
+    let mut in_quotes = false;
+    let mut index = 0;
+    while index < input.len() {
+        let byte = input[index];
+        if in_quotes {
+            if byte == escape && input.get(index + 1) == Some(&quote) {
+                field.push(quote);
+                index += 2;
+                continue;
+            }
+            if byte == quote {
+                in_quotes = false;
+                index += 1;
+                continue;
+            }
+            field.push(byte);
+            index += 1;
+            continue;
+        }
+        if byte == quote && field.is_empty() {
+            quoted = true;
+            in_quotes = true;
+            index += 1;
+        } else if byte == delimiter {
+            row.push(copy_field_text(&field, &options.null, quoted));
+            field.clear();
+            quoted = false;
+            index += 1;
+        } else if byte == b'\n' || byte == b'\r' {
+            if byte == b'\r' && input.get(index + 1) == Some(&b'\n') {
+                index += 1;
+            }
+            row.push(copy_field_text(&field, &options.null, quoted));
+            field.clear();
+            quoted = false;
+            rows.push(std::mem::take(&mut row));
+            index += 1;
+        } else {
+            field.push(byte);
+            index += 1;
+        }
+    }
+    if in_quotes {
+        return Err(NetError::Pg {
+            message: "unterminated quoted CSV field in COPY data".into(),
+        });
+    }
+    if !field.is_empty() || !row.is_empty() || quoted {
+        row.push(copy_field_text(&field, &options.null, quoted));
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
+/// Escapes a value for PostgreSQL TEXT COPY output.
+fn copy_text_output(value: &Value, null: &str) -> String {
+    if matches!(value, Value::Null) {
+        return null.to_owned();
+    }
+    let text = value_to_text(value);
+    let mut out = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Escapes a value for RFC 4180 CSV COPY output.
+fn copy_csv_output(value: &Value, options: &CopyOptions) -> String {
+    if matches!(value, Value::Null) {
+        return options.null.clone();
+    }
+    let text = value_to_text(value);
+    let quote = options.quote.as_bytes().first().copied().unwrap_or(b'"') as char;
+    let escape = options.escape.as_bytes().first().copied().unwrap_or(b'"') as char;
+    let delimiter = options
+        .delimiter
+        .as_bytes()
+        .first()
+        .copied()
+        .unwrap_or(b',') as char;
+    let needs_quotes = text.contains(delimiter)
+        || text.contains(quote)
+        || text.contains('\n')
+        || text.contains('\r');
+    if !needs_quotes {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push(quote);
+    for character in text.chars() {
+        if character == quote {
+            out.push(escape);
+        }
+        out.push(character);
+    }
+    out.push(quote);
+    out
+}
+
+/// Runs `COPY FROM STDIN`: receives `CopyData` frames, parses TEXT/CSV rows,
+/// inserts them in one MVCC transaction, and rolls back on any failure.
+fn copy_in(
+    stream: &mut TcpStream,
+    spec: &CopySpec,
+    db: &Takyonic,
+    session: &mut PgSession,
+) -> Result<()> {
+    let meta = db.engine().catalog().require(&spec.table)?;
+    let columns = if spec.columns.is_empty() {
+        meta.fields
+            .iter()
+            .map(|field| field.name.clone())
+            .collect::<Vec<_>>()
+    } else {
+        spec.columns.clone()
+    };
+    if columns.is_empty() {
+        return Err(NetError::Pg {
+            message: "COPY target has no columns".into(),
+        });
+    }
+    let field_types = columns
+        .iter()
+        .map(|name| {
+            meta.fields
+                .iter()
+                .find(|field| field.name.eq_ignore_ascii_case(name))
+                .map(|field| field.field_type)
+                .ok_or_else(|| NetError::Pg {
+                    message: format!("column {name} does not exist in table {}", spec.table),
+                })
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    let mut copy_in = vec![0_u8]; // overall format: 0 = text
+    put_i16(&mut copy_in, columns.len() as i16);
+    for _ in &columns {
+        put_i16(&mut copy_in, 0);
+    }
+    stream.write_all(&message(b'G', &copy_in))?;
+    stream.flush()?;
+
+    let mut payload = Vec::new();
+    let mut copy_failed = None;
+    loop {
+        let (tag, body) = read_frontend_message(stream)?;
+        match tag {
+            b'd' => {
+                if payload.len().saturating_add(body.len()) > MAX_PG_MESSAGE_BYTES {
+                    stream.write_all(&error_response_with_code(
+                        "57014",
+                        "COPY data exceeds the maximum message size",
+                    ))?;
+                    stream.write_all(&ready_for(session))?;
+                    stream.flush()?;
+                    return Ok(());
+                }
+                payload.extend_from_slice(&body);
+            }
+            b'c' => break,
+            b'f' => {
+                copy_failed = Some(
+                    String::from_utf8_lossy(&body)
+                        .trim_end_matches('\0')
+                        .to_owned(),
+                );
+                break;
+            }
+            other => {
+                return Err(NetError::Pg {
+                    message: format!("unexpected frontend tag {other} during COPY FROM STDIN"),
+                });
+            }
+        }
+    }
+    if let Some(reason) = copy_failed {
+        stream.write_all(&error_response_with_code(
+            "57014",
+            &format!("COPY from stdin failed: {reason}"),
+        ))?;
+        stream.write_all(&ready_for(session))?;
+        stream.flush()?;
+        return Ok(());
+    }
+
+    let parsed = if spec.options.format == CopyFormat::Csv {
+        copy_parse_csv(&payload, &spec.options)?
+    } else {
+        copy_parse_text(&payload, &spec.options)?
+    };
+    let mut typed_rows = Vec::with_capacity(parsed.len());
+    for (line_number, fields) in parsed.into_iter().enumerate() {
+        if spec.options.header && line_number == 0 {
+            continue; // optionally validate the header names, then skip
+        }
+        if fields.len() != columns.len() {
+            stream.write_all(&error_response_with_code(
+                "22P02",
+                &format!(
+                    "COPY row {} has {} fields, expected {}",
+                    line_number + 1,
+                    fields.len(),
+                    columns.len()
+                ),
+            ))?;
+            stream.write_all(&ready_for(session))?;
+            stream.flush()?;
+            return Ok(());
+        }
+        let mut values = Vec::with_capacity(fields.len());
+        for (text, field_type) in fields.into_iter().zip(field_types.iter().copied()) {
+            match copy_field_value(text, field_type) {
+                Ok(value) => values.push(value),
+                Err(error) => {
+                    stream.write_all(&error_response_for(&error))?;
+                    stream.write_all(&ready_for(session))?;
+                    stream.flush()?;
+                    return Ok(());
+                }
+            }
+        }
+        typed_rows.push(values);
+    }
+
+    let had_transaction = session.transaction.is_some();
+    let mut tx = session
+        .transaction
+        .take()
+        .unwrap_or_else(|| db.engine().storage().begin_read_write());
+    let placeholders = (1..=columns.len())
+        .map(|index| format!("${index}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let insert_sql = format!(
+        "INSERT INTO {} ({}) VALUES ({})",
+        spec.table,
+        columns.join(", "),
+        placeholders
+    );
+    let mut inserted = 0_u64;
+    let mut failure = None;
+    for values in &typed_rows {
+        if let Err(error) = db
+            .engine()
+            .execute_with_transaction(&insert_sql, values, &mut tx)
+        {
+            failure = Some(error);
+            break;
+        }
+        inserted += 1;
+    }
+    if let Some(error) = failure {
+        if had_transaction {
+            session.transaction = Some(tx);
+            session.transaction_failed = true;
+        } // else: dropping the implicit transaction rolls back all rows atomically
+        stream.write_all(&error_response_for(&NetError::Query(error)))?;
+        stream.write_all(&ready_for(session))?;
+        stream.flush()?;
+        return Ok(());
+    }
+    if had_transaction {
+        session.transaction = Some(tx);
+    } else {
+        tx.commit()
+            .map_err(|error| NetError::Query(QueryError::from(error)))?;
+    }
+    stream.write_all(&command_complete_tag(&format!("COPY {inserted}")))?;
+    stream.write_all(&ready_for(session))?;
+    stream.flush()?;
+    Ok(())
+}
+
+/// Runs `COPY TO STDOUT`: streams `CopyData` frames and finishes with
+/// `CopyDone`, `CommandComplete` and `ReadyForQuery`.
+fn copy_out(
+    stream: &mut TcpStream,
+    spec: &CopySpec,
+    db: &Takyonic,
+    session: &PgSession,
+) -> Result<()> {
+    let sql = match (&spec.query, spec.columns.is_empty()) {
+        (Some(query), _) => query.clone(),
+        (None, true) => format!("SELECT * FROM {}", spec.table),
+        (None, false) => format!("SELECT {} FROM {}", spec.columns.join(", "), spec.table),
+    };
+    let result = db.engine().execute_with_params(&sql, &[])?;
+    let (columns, rows) = match result {
+        QueryResult::Rows { columns, rows } => (columns, rows),
+        other => {
+            return Err(NetError::Pg {
+                message: format!("COPY TO source did not produce rows: {other:?}"),
+            });
+        }
+    };
+    let mut copy_out = vec![0_u8]; // overall format: 0 = text
+    put_i16(&mut copy_out, columns.len() as i16);
+    for _ in &columns {
+        put_i16(&mut copy_out, 0);
+    }
+    stream.write_all(&message(b'H', &copy_out))?;
+
+    let delimiter = spec
+        .options
+        .delimiter
+        .as_bytes()
+        .first()
+        .copied()
+        .unwrap_or(b'\t') as char;
+    let mut buffer = Vec::with_capacity(4096);
+    let flush_buffer = |buffer: &mut Vec<u8>, stream: &mut TcpStream| -> Result<()> {
+        if buffer.is_empty() {
+            return Ok(());
+        }
+        stream.write_all(&message(b'd', buffer))?;
+        buffer.clear();
+        Ok(())
+    };
+    if spec.options.header {
+        for (index, column) in columns.iter().enumerate() {
+            if index > 0 {
+                buffer.push(delimiter as u8);
+            }
+            buffer.extend_from_slice(column.as_bytes());
+        }
+        buffer.push(b'\n');
+    }
+    for row in &rows {
+        for (index, value) in row.iter().enumerate() {
+            if index > 0 {
+                buffer.push(delimiter as u8);
+            }
+            let field = if spec.options.format == CopyFormat::Csv {
+                copy_csv_output(value, &spec.options)
+            } else {
+                copy_text_output(value, &spec.options.null)
+            };
+            buffer.extend_from_slice(field.as_bytes());
+        }
+        buffer.push(b'\n');
+        if buffer.len() >= 4096 {
+            flush_buffer(&mut buffer, stream)?;
+        }
+    }
+    flush_buffer(&mut buffer, stream)?;
+    stream.write_all(&message(b'c', &[]))?;
+    stream.write_all(&command_complete_tag(&format!("COPY {}", rows.len())))?;
+    stream.write_all(&ready_for(session))?;
+    stream.flush()?;
+    Ok(())
+}
+
+/// Dispatches a parsed COPY statement, writing the full wire exchange.
+fn handle_copy(
+    stream: &mut TcpStream,
+    sql: &str,
+    db: &Takyonic,
+    session: &mut PgSession,
+) -> Result<bool> {
+    // Simple Query may contain several semicolon-delimited statements, so only
+    // intercept a single statement that actually begins with COPY.
+    let leading = sql.trim_start();
+    if !leading
+        .get(..4)
+        .is_some_and(|word| word.eq_ignore_ascii_case("COPY"))
+    {
+        return Ok(false);
+    }
+    let spec = match takyonic_query::parse_copy_statement(sql) {
+        Ok(Some(spec)) => spec,
+        Ok(None) => return Ok(false),
+        Err(error) => {
+            stream.write_all(&error_response_for(&NetError::Query(error)))?;
+            stream.write_all(&ready_for(session))?;
+            stream.flush()?;
+            return Ok(true);
+        }
+    };
+    if spec.direction == CopyDirection::FromStdin
+        && session.transaction.is_some()
+        && session.read_only
+    {
+        session.transaction_failed = true;
+        stream.write_all(&error_response_with_code(
+            "25006",
+            "cannot execute COPY FROM STDIN in a read-only transaction",
+        ))?;
+        stream.write_all(&ready_for(session))?;
+        stream.flush()?;
+        return Ok(true);
+    }
+    match spec.direction {
+        CopyDirection::FromStdin => copy_in(stream, &spec, db, session).map(|()| true),
+        CopyDirection::ToStdout => copy_out(stream, &spec, db, session).map(|()| true),
+    }
+}
+
+fn serve(
+    mut stream: TcpStream,
+    db: Takyonic,
+    shutdown: Arc<AtomicBool>,
+    timeout: Duration,
+    auth_config: AuthConfig,
+) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
-    if startup_ok(&mut stream).is_err() {
-        let _ = stream.write_all(&error_response("startup failed"));
-        let _ = stream.shutdown(Shutdown::Both);
-        return;
+    match startup(&mut stream, &db, &auth_config) {
+        Ok(_) => {}
+        Err(StartupError::InvalidPassword(user)) => {
+            let _ = stream.write_all(&error_response_with_code(
+                "28P01",
+                &format!("password authentication failed for user \"{user}\""),
+            ));
+            let _ = stream.flush();
+            let _ = stream.shutdown(Shutdown::Both);
+            return;
+        }
+        Err(StartupError::Protocol(error)) => {
+            let _ = stream.write_all(&error_response(&format!("startup failed: {error}")));
+            let _ = stream.flush();
+            let _ = stream.shutdown(Shutdown::Both);
+            return;
+        }
     }
     let mut session = PgSession::default();
     loop {
@@ -1673,6 +2463,23 @@ fn serve(mut stream: TcpStream, db: Takyonic, shutdown: Arc<AtomicBool>, timeout
         }
         if tag == b'S' {
             session.failed = false;
+        }
+        if tag == b'Q' {
+            // COPY uses its own frontend message stream (CopyData/CopyDone/
+            // CopyFail), so it must be handled at the socket level rather
+            // than by the framed one-request/one-reply decoder.
+            let sql = String::from_utf8_lossy(&body[..body.len().saturating_sub(1)]).into_owned();
+            match handle_copy(&mut stream, &sql, &db, &mut session) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(error) => {
+                    if fail(&mut stream, &mut session, &error).is_err() {
+                        break;
+                    }
+                    let _ = stream.write_all(&ready_for(&session));
+                    continue;
+                }
+            }
         }
         let outcome: Result<()> = match decode_frontend_message(tag, &body, &db, &mut session) {
             Ok(reply) => stream.write_all(&reply).map_err(NetError::from),

@@ -3,10 +3,11 @@
 use takyonic_core::{ArenaRef, FieldType, QueryArena, SchemaMode};
 
 use crate::ast::{
-    parse_interval, AggFunc, AlterAction, Assignment, BinaryOp, ConflictAction, Cte, Expr, ExprId,
-    ExtendedExpr, FieldDef, FrameBound, IndexKind, IsolationLevel, JoinClause, JoinKind, ListId,
-    OnConflictClause, OrderTerm, Projection, RecordIdLit, SetOpKind, SetScope, Source, Statement,
-    StatementKind, StmtId, SubqueryKind, TableRef, UnaryOp, WindowFrame, WindowFunc, WindowOrder,
+    parse_interval, AggFunc, AlterAction, Assignment, BinaryOp, ConflictAction, CopyDirection,
+    CopyFormat, CopyOptions, CopySpec, Cte, Expr, ExprId, ExtendedExpr, FieldDef, FrameBound,
+    IndexKind, IsolationLevel, JoinClause, JoinKind, ListId, OnConflictClause, OrderTerm,
+    Projection, RecordIdLit, SetOpKind, SetScope, Source, Statement, StatementKind, StmtId,
+    SubqueryKind, TableRef, UnaryOp, WindowFrame, WindowFunc, WindowOrder,
 };
 use crate::error::{QueryError, Result};
 use crate::lexer::{Lexer, Span, Token, TokenKind};
@@ -19,6 +20,7 @@ pub const MAX_PARSE_DEPTH: u16 = 64;
 
 /// Pratt parser producing arena-resident AST nodes.
 pub struct PrattParser<'a> {
+    source: &'a str,
     tokens: Vec<Token<'a>>,
     pos: usize,
     arena: &'a mut QueryArena,
@@ -29,6 +31,7 @@ impl<'a> PrattParser<'a> {
     /// Lexes `source` and creates a parser using `arena` for every AST node.
     pub fn new(source: &'a str, arena: &'a mut QueryArena) -> Result<Self> {
         Ok(Self {
+            source,
             tokens: Lexer::new(source).tokenize()?,
             pos: 0,
             arena,
@@ -221,6 +224,7 @@ impl<'a> PrattParser<'a> {
             TokenKind::Truncate => self.parse_truncate(start),
             TokenKind::Begin | TokenKind::Start => self.parse_transaction(start),
             TokenKind::Commit | TokenKind::Rollback => self.parse_transaction(start),
+            _ if self.is_word("COPY") => self.parse_copy(start),
             _ if self.is_word("SAVEPOINT") => self.parse_savepoint(start, false),
             _ if self.is_word("RELEASE") => self.parse_savepoint(start, true),
             _ if self.is_word("DEALLOCATE") => {
@@ -255,6 +259,145 @@ impl<'a> PrattParser<'a> {
     }
 
     /// True when the next token is an unquoted identifier equal to `word`.
+    /// Parses `COPY <table> [(cols)] FROM STDIN` and
+    /// `COPY {(<query>)|<table> [(cols)]} TO STDOUT [[WITH] (options)]`.
+    fn parse_copy(&mut self, start: Span) -> Result<StmtId> {
+        self.advance(); // COPY
+        let (table, columns, query) = if self.eat(TokenKind::LParen) {
+            let query_start = self.peek_token().span.start;
+            let mut depth = 1_usize;
+            let query_end = loop {
+                match self.peek() {
+                    TokenKind::Eof => return self.syntax("unterminated COPY query"),
+                    TokenKind::LParen => depth += 1,
+                    TokenKind::RParen => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break self.peek_token().span.start;
+                        }
+                    }
+                    _ => {}
+                }
+                self.advance();
+            };
+            let inner = self.source.get(query_start..query_end).unwrap_or("").trim();
+            if inner.is_empty() {
+                return self.syntax("empty COPY query");
+            }
+            let inner = inner.to_owned();
+            self.expect_token(TokenKind::RParen, "expected ')' after COPY query")?;
+            (String::new(), Vec::new(), Some(inner))
+        } else {
+            let table = self.parse_dotted_name("expected table name after COPY")?;
+            let columns = if self.check(TokenKind::LParen) {
+                self.parse_column_list()?
+            } else {
+                Vec::new()
+            };
+            (table, columns, None)
+        };
+
+        let direction = if self.eat(TokenKind::From) {
+            if !self.eat_word("STDIN") {
+                return self.syntax("expected STDIN after COPY ... FROM");
+            }
+            CopyDirection::FromStdin
+        } else if self.eat(TokenKind::To) {
+            if !self.eat_word("STDOUT") {
+                return self.syntax("expected STDOUT after COPY ... TO");
+            }
+            CopyDirection::ToStdout
+        } else {
+            return self.syntax("expected FROM STDIN or TO STDOUT after COPY");
+        };
+        if query.is_some() && direction == CopyDirection::FromStdin {
+            return self.syntax("COPY (query) FROM STDIN is not supported");
+        }
+
+        if !self.eat(TokenKind::With) {
+            self.eat_word("WITH");
+        }
+        let mut options = CopyOptions {
+            format: CopyFormat::Text,
+            delimiter: "\t".to_owned(),
+            null: "\\N".to_owned(),
+            header: false,
+            quote: "\"".to_owned(),
+            escape: "\"".to_owned(),
+        };
+        if self.eat(TokenKind::LParen) {
+            if !self.check(TokenKind::RParen) {
+                loop {
+                    let name = match self.peek() {
+                        TokenKind::Ident => self.advance().text.to_ascii_uppercase(),
+                        TokenKind::Null => {
+                            self.advance();
+                            "NULL".to_owned()
+                        }
+                        TokenKind::Escape => {
+                            self.advance();
+                            "ESCAPE".to_owned()
+                        }
+                        _ => return self.syntax("expected COPY option name"),
+                    };
+                    match name.as_str() {
+                        "FORMAT" => {
+                            let format = self.parse_value_word()?;
+                            if format.eq_ignore_ascii_case("CSV") {
+                                options.format = CopyFormat::Csv;
+                                options.delimiter = ",".to_owned();
+                                options.null = String::new();
+                            } else if format.eq_ignore_ascii_case("TEXT") {
+                                options.format = CopyFormat::Text;
+                            } else {
+                                return self.syntax("COPY FORMAT must be TEXT or CSV");
+                            }
+                        }
+                        "DELIMITER" => options.delimiter = self.parse_value_word()?,
+                        "NULL" => options.null = self.parse_value_word()?,
+                        "HEADER" => {
+                            options.header = if self.eat(TokenKind::True) {
+                                true
+                            } else if self.eat(TokenKind::False) {
+                                false
+                            } else if matches!(self.peek(), TokenKind::Ident) {
+                                let value = self.advance().text.to_owned();
+                                if value.eq_ignore_ascii_case("TRUE") {
+                                    true
+                                } else if value.eq_ignore_ascii_case("FALSE") {
+                                    false
+                                } else {
+                                    return self.syntax("HEADER must be TRUE or FALSE");
+                                }
+                            } else {
+                                true
+                            };
+                        }
+                        "QUOTE" => options.quote = self.parse_value_word()?,
+                        "ESCAPE" => options.escape = self.parse_value_word()?,
+                        _ => return self.syntax("unknown COPY option"),
+                    }
+                    if !self.eat(TokenKind::Comma) {
+                        break;
+                    }
+                }
+            }
+            self.expect_token(TokenKind::RParen, "expected ')' after COPY options")?;
+        }
+        self.finish(
+            start,
+            StatementKind::Copy {
+                spec: CopySpec {
+                    direction,
+                    table,
+                    columns,
+                    query,
+                    options,
+                },
+            },
+        )
+    }
+
     fn is_word(&self, word: &str) -> bool {
         self.peek() == TokenKind::Ident && self.peek_token().text.eq_ignore_ascii_case(word)
     }
@@ -2360,6 +2503,63 @@ mod tests {
         for text in sql {
             let root = PrattParser::new(text, &mut arena)?.parse()?;
             assert!(arena.get(root).is_some(), "missing AST for {text}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn copy_statements_parse_with_options() -> Result<()> {
+        use crate::ast::{CopyDirection, CopyFormat};
+
+        let mut arena = QueryArena::new();
+        let root = PrattParser::new(
+            "COPY users (id, name) FROM STDIN WITH (FORMAT csv, DELIMITER '|', NULL 'NA', HEADER true, QUOTE '\"', ESCAPE '#')",
+            &mut arena,
+        )?
+        .parse()?;
+        let statement = arena.get(root).ok_or("missing statement")?;
+        match &statement.kind {
+            StatementKind::Copy { spec } => {
+                assert_eq!(spec.direction, CopyDirection::FromStdin);
+                assert_eq!(spec.table, "users");
+                assert_eq!(spec.columns, ["id", "name"]);
+                assert_eq!(spec.options.format, CopyFormat::Csv);
+                assert_eq!(spec.options.delimiter, "|");
+                assert_eq!(spec.options.null, "NA");
+                assert!(spec.options.header);
+                assert_eq!(spec.options.quote, "\"");
+            }
+            other => return Err(format!("expected COPY, got {other:?}").into()),
+        }
+
+        let root = PrattParser::new(
+            "COPY (SELECT id, name FROM users WHERE id = 'x') TO STDOUT (FORMAT csv, HEADER)",
+            &mut arena,
+        )?
+        .parse()?;
+        let statement = arena.get(root).ok_or("missing statement")?;
+        match &statement.kind {
+            StatementKind::Copy { spec } => {
+                assert_eq!(spec.direction, CopyDirection::ToStdout);
+                assert_eq!(spec.options.format, CopyFormat::Csv);
+                assert!(spec.options.header);
+                assert_eq!(
+                    spec.query.as_deref(),
+                    Some("SELECT id, name FROM users WHERE id = 'x'")
+                );
+            }
+            other => return Err(format!("expected COPY, got {other:?}").into()),
+        }
+
+        let root = PrattParser::new("COPY users FROM STDIN", &mut arena)?.parse()?;
+        let statement = arena.get(root).ok_or("missing statement")?;
+        match &statement.kind {
+            StatementKind::Copy { spec } => {
+                assert_eq!(spec.options.delimiter, "\t");
+                assert_eq!(spec.options.null, "\\N");
+                assert!(!spec.options.header);
+            }
+            other => return Err(format!("expected COPY, got {other:?}").into()),
         }
         Ok(())
     }

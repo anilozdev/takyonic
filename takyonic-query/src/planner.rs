@@ -1690,6 +1690,27 @@ impl Planner {
                     message: "deallocate all".to_owned(),
                 },
             }),
+            // COPY data is streamed by the PostgreSQL wire layer; the embedded
+            // planner only needs to recognise the statement so that DESCRIBE
+            // and the transaction classifier stay well-defined.
+            K::Copy { spec } => Ok(PhysicalPlan {
+                description: format!(
+                    "Copy({} -> {})",
+                    if spec.query.is_some() {
+                        "query"
+                    } else {
+                        spec.table.as_str()
+                    },
+                    match spec.direction {
+                        crate::ast::CopyDirection::FromStdin => "STDIN",
+                        crate::ast::CopyDirection::ToStdout => "STDOUT",
+                    }
+                ),
+                cost: trivial_cost(),
+                kind: PlanKind::Noop {
+                    message: "COPY is handled by the PostgreSQL wire protocol".to_owned(),
+                },
+            }),
             K::CreateTable {
                 name,
                 mode,

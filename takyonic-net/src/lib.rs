@@ -3,6 +3,7 @@
 //! Depends only on `std` and workspace crates; forbids `unsafe`.
 #![forbid(unsafe_code)]
 
+pub mod auth;
 pub mod client;
 pub mod cluster;
 pub mod embedded;
@@ -17,8 +18,8 @@ pub use cluster::{Cluster, ShardRouter};
 pub use embedded::{Row, Session, Takyonic};
 pub use error::{NetError, Result};
 pub use pgwire::{
-    decode_frontend_message, PgConfig, PgServer, PgSession, Portal, PreparedStatement,
-    MAX_PG_MESSAGE_BYTES, PG_TEXT_OID, PG_VERSION_3,
+    decode_frontend_message, AuthConfig, AuthMode, PgConfig, PgServer, PgSession, Portal,
+    PreparedStatement, MAX_PG_MESSAGE_BYTES, PG_TEXT_OID, PG_VERSION_3,
 };
 pub use protocol::{
     crc32, decode_result, decode_rows, decode_sql, decode_value, encode_result, encode_rows,

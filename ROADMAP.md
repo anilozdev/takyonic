@@ -295,5 +295,38 @@ tag points at the tip of `main`.
 * [x] Regression tests added for each fix. Final verification in both default
   and `simd` configurations: `cargo check --workspace`, `cargo clippy
   --workspace --all-targets -- -D warnings`, and `cargo tree --workspace` exit
-  `0`; `cargo test --workspace` reports **260 passed** (default) and
-  **261 passed** (`--features simd`).
+  `0`; `cargo test --workspace` reports **274 passed** (default) and
+  **275 passed** (`--features simd`).
+
+### v1.1 production wire protocols (complete)
+
+* [x] Pure-`std` RFC 6234 SHA-256, RFC 2104 HMAC-SHA-256, RFC 2898
+  PBKDF2-HMAC-SHA-256 (4,096 iterations), RFC 4648 Base64 and constant-time
+  comparison in `takyonic-net/src/auth.rs` — zero third-party crates, no
+  `unsafe`. Nonces mix `/dev/urandom`, `RandomState`, clocks, thread ID and an
+  atomic counter through SHA-256.
+* [x] `CREATE USER|ROLE ... WITH PASSWORD` / `ALTER USER|ROLE ...` store only
+  `ScramVerifier { salt, iterations, stored_key, server_key }` under
+  `_sys/auth/users/{username}`; plaintext passwords are never persisted.
+* [x] `--auth <trust|scram-sha-256>` (default `trust`), `--password` and
+  `--password-env` on the `takyonic` CLI and `PgServer::with_auth`; help text
+  and CLI test updated. Full SASL handshake with SQLSTATE `28P01` for unknown
+  users, malformed SASL and invalid proofs.
+* [x] Parser/AST support for `COPY <table> [(cols)] FROM STDIN` and
+  `COPY {<table> [(cols)] | (<query>)} TO STDOUT` with `FORMAT`, `DELIMITER`,
+  `NULL`, `HEADER`, `QUOTE` and `ESCAPE`; `COPY FROM STDIN` is mutating and
+  `COPY TO STDOUT` read-only, so `READ ONLY` sessions reject imports with
+  SQLSTATE `25006`.
+* [x] Wire streaming: `CopyInResponse` / `CopyOutResponse` / `CopyData` /
+  `CopyDone` / `CopyFail`, buffered partial lines, multi-frame RFC 4180 CSV
+  quoting and PostgreSQL TEXT escapes, typed insertion in one MVCC transaction
+  with index maintenance, atomic rollback on `CopyFail` / bad rows / constraint
+  errors, and chunked export with `COPY n` tags.
+* [x] RFC vector unit tests plus six TCP tests in
+  `takyonic-net/tests/v1_1_protocols.rs` (successful SCRAM login, wrong
+  password, unknown user, CREATE/ALTER USER, CSV/TEXT COPY, header/delimiter/
+  NULL/quote handling, multi-chunk frames, `CopyFail` and malformed-row
+  rollback, COPY TO). `psql`/`psycopg` are not installed, so the optional live
+  smoke check was skipped.
+* [x] Default and `--features simd` build/lint/doc/test verification all exit
+  `0`; `cargo tree --workspace` still lists only the six local crates.

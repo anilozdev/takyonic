@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use takyonic_net::embedded::Takyonic;
 use takyonic_net::error::{NetError, Result};
-use takyonic_net::pgwire::{PgConfig, PgServer};
+use takyonic_net::pgwire::{AuthConfig, PgConfig, PgServer};
 use takyonic_net::server::{Server, ServerConfig};
 use takyonic_query::QueryResult;
 
@@ -17,6 +17,9 @@ struct Options {
     exec: Option<String>,
     backup: Option<String>,
     restore: Option<String>,
+    auth: String,
+    password: Option<String>,
+    password_env: Option<String>,
 }
 
 fn parse_args() -> Result<Options> {
@@ -28,6 +31,9 @@ fn parse_args() -> Result<Options> {
         exec: None,
         backup: None,
         restore: None,
+        auth: "trust".to_owned(),
+        password: None,
+        password_env: None,
     };
     let mut index = 0;
     while index < args.len() {
@@ -62,6 +68,26 @@ fn parse_args() -> Result<Options> {
                         message: "--restore requires a path".to_owned(),
                     })?);
             }
+            "--auth" => {
+                index += 1;
+                options.auth = args.get(index).cloned().ok_or_else(|| NetError::Protocol {
+                    message: "--auth requires trust or scram-sha-256".to_owned(),
+                })?;
+            }
+            "--password" => {
+                index += 1;
+                options.password =
+                    Some(args.get(index).cloned().ok_or_else(|| NetError::Protocol {
+                        message: "--password requires a value".to_owned(),
+                    })?);
+            }
+            "--password-env" => {
+                index += 1;
+                options.password_env =
+                    Some(args.get(index).cloned().ok_or_else(|| NetError::Protocol {
+                        message: "--password-env requires an environment variable name".to_owned(),
+                    })?);
+            }
             "--help" | "-h" => {
                 println!(
                     "takyonic {version} — Takyonic server, REPL, and backup CLI\n\
@@ -76,7 +102,10 @@ fn parse_args() -> Result<Options> {
                        --exec SQL        Execute one TQL statement and exit\n\
                        --backup PATH     Export a TKSNAPV1 snapshot to PATH\n\
                        --restore PATH    Install a TKSNAPV1 snapshot from PATH\n\
-                       -V, --version     Print the version and exit\n\
+                       --auth MODE       trust (default) or scram-sha-256\n\
+                        --password SECRET Bootstrap password for user postgres\n\
+                        --password-env VAR Read the bootstrap password from VAR\n\
+                        -V, --version     Print the version and exit\n\
                        -h, --help        Show this help and exit\n\
                      \n\
                      Examples:\n\
@@ -176,13 +205,31 @@ fn main() -> Result<()> {
         None => None,
     };
 
+    let auth = if options.auth.eq_ignore_ascii_case("scram-sha-256") {
+        let password = match (&options.password, &options.password_env) {
+            (Some(secret), _) => Some(secret.clone()),
+            (None, Some(variable)) => {
+                Some(std::env::var(variable).map_err(|_| NetError::Protocol {
+                    message: format!("environment variable {variable} is not set"),
+                })?)
+            }
+            (None, None) => None,
+        };
+        AuthConfig::scram(password)
+    } else if options.auth.eq_ignore_ascii_case("trust") {
+        AuthConfig::trust()
+    } else {
+        return Err(NetError::Protocol {
+            message: format!("invalid --auth mode: {}", options.auth),
+        });
+    };
     let mut pg_server = match options.pg_listen {
         Some(address) => {
             let config = PgConfig {
                 address,
                 ..PgConfig::default()
             };
-            let mut server = PgServer::bind(config, db.clone())?;
+            let mut server = PgServer::bind(config, db.clone())?.with_auth(auth);
             let bound = server.address()?;
             server.start()?;
             println!("postgresql wire listening on {bound}");

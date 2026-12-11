@@ -600,6 +600,7 @@ impl QueryEngine {
                     StatementKind::Begin { .. } => "BEGIN".to_owned(),
                     StatementKind::Commit => "COMMIT".to_owned(),
                     StatementKind::Rollback => "ROLLBACK".to_owned(),
+                    StatementKind::Copy { .. } => format!("COPY {affected}"),
                     _ => format!("SELECT {affected}"),
                 },
             );

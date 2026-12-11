@@ -10,9 +10,11 @@ at the released tree, including the real-client compatibility fixes from
 `d9b3b48`. Waves 1–4 (expressions, subqueries/set operations, transaction
 modes/isolation, and the exhaustive 522-assertion corpus with vectorized-vs-row
 parity) are complete, and live external clients passed: `psql (PostgreSQL)
-17.12` Simple Query 15/15 and `psycopg 3.3.9` Extended Query 14/14. Final
-verification is **260 passed** by default and **261 passed** with
-`--features simd`. See `Roadmap.md`, [`CHANGELOG.md`](CHANGELOG.md) and
+17.12` Simple Query 15/15 and `psycopg 3.3.9` Extended Query 14/14. The untagged
+`v1.1` work adds pure-`std` SCRAM-SHA-256 authentication and PostgreSQL v3
+`COPY FROM STDIN` / `COPY TO STDOUT` streaming. Final verification is
+**274 passed** by default and **275 passed** with `--features simd`. See
+`Roadmap.md`, [`CHANGELOG.md`](CHANGELOG.md) and
 [`RELEASE_NOTES_v1.0.0.md`](RELEASE_NOTES_v1.0.0.md).
 
 ## Build and test
@@ -90,7 +92,8 @@ protocol implemented by `TcpClient`.
 Both binaries support `-V` / `--version` (printing `takyonic 1.0.0` and
 `takyonic-bench 1.0.0`) and `-h` / `--help`. The server CLI documents
 `--data-dir`, `--listen`, `--pg-listen`, `--exec`, `--backup`, `--restore`,
-`--version`, and `--help` with examples; the benchmark CLI documents `--filter`,
+`--auth`, `--password`, `--password-env`, `--version`, and `--help` with
+examples; the benchmark CLI documents `--filter`,
 `--quick`, `--json`, `--version`, and `--help`. Unknown flags exit non-zero with
 a clear message.
 
@@ -283,14 +286,58 @@ wire rows).
 | 4 | 522-assertion corpus, vectorized/row parity, `v1.0.0` sign-off | ✅ |
 
 Final verification: `cargo check --workspace`, `cargo clippy --workspace
---all-targets -- -D warnings`, `cargo test --workspace` (**260 passed** by
-default, **261 passed** with `--features simd`) and `cargo tree --workspace`
+--all-targets -- -D warnings`, `cargo test --workspace` (**274 passed** by
+default, **275 passed** with `--features simd`) and `cargo tree --workspace`
 (only the six local crates, zero third-party dependencies) all exit `0`. The
 same tree was verified live with `psql (PostgreSQL) 17.12` (15/15 Simple Query
 checks) and `psycopg 3.3.9` with bundled libpq (14/14 Extended Query checks)
 against a release server on non-default ports. Deletes and `TRUNCATE` remain
 durable across SSTable levels because `collect_bounded` preserves committed
 tombstones during version resolution.
+
+### PostgreSQL v1.1 production wire protocols
+
+Authentication is optional and defaults to `trust`, preserving all existing
+workflows. Starting the server with `--auth scram-sha-256` negotiates RFC 5802 /
+RFC 7677 SASL over the v3 protocol: `AuthenticationSASL` → `SASLInitialResponse`
+→ `AuthenticationSASLContinue` → `SASLResponse` → `AuthenticationSASLFinal` →
+`AuthenticationOk`. SHA-256, HMAC-SHA-256, PBKDF2-HMAC-SHA-256 (4,096
+iterations), Base64 and constant-time comparison are implemented from scratch in
+`takyonic-net/src/auth.rs` with no third-party crates. Only a salted verifier
+(`salt`, `iterations`, `stored_key`, `server_key`) is persisted under
+`_sys/auth/users/{username}`; plaintext passwords are never stored. Wrong
+passwords, unknown users and malformed SASL payloads return SQLSTATE `28P01`.
+
+```bash
+takyonic --data-dir ./data --pg-listen 127.0.0.1:7081 \
+  --auth scram-sha-256 --password-env TAKYONIC_PASSWORD
+```
+
+`CREATE USER <name> WITH PASSWORD '<secret>'` and `ALTER USER` / `ALTER ROLE`
+with the same syntax create or replace verifiers (via the embedded API and the
+wire session). `--password <secret>` bootstraps the `postgres` user when the
+server starts.
+
+Bulk data uses PostgreSQL's COPY protocol:
+
+```sql
+COPY users (id, name) FROM STDIN WITH (FORMAT csv, HEADER true, DELIMITER ',', NULL 'NA');
+COPY (SELECT id, name FROM users ORDER BY id) TO STDOUT WITH (FORMAT csv, HEADER true);
+```
+
+`FORMAT text|csv`, `DELIMITER`, `NULL`, `HEADER [true|false]`, `QUOTE` and
+`ESCAPE` are supported (TEXT defaults: tab / `\N`; CSV defaults: comma / empty
+string / `"`). `COPY FROM STDIN` streams `CopyData` frames (splitting rows and
+quoted CSV fields across frames), inserts all rows in one MVCC transaction with
+index maintenance, and atomically rolls back on `CopyFail`, malformed rows, or
+constraint errors; `COPY ... TO STDOUT` streams `CopyData` frames and finishes
+with `CopyDone` and a `COPY n` tag. `COPY FROM STDIN` inside a `READ ONLY`
+transaction is rejected with SQLSTATE `25006`. COPY is intercepted on the
+Simple Query path; Extended Query `Parse`/`Bind`/`Execute` continues to serve
+ordinary statements. Coverage: RFC vector unit tests
+for SHA-256/HMAC/PBKDF2/SCRAM and six TCP wire tests in
+`takyonic-net/tests/v1_1_protocols.rs`. Neither `psql` nor `psycopg` is installed
+in this environment, so the optional live-client smoke check was skipped.
 
 ## TQL examples
 

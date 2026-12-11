@@ -24,16 +24,17 @@ pub mod vector;
 pub mod virtual_catalog;
 pub mod vm;
 
-pub use takyonic_core::{Decimal, RecordId, TableId, Timestamp, Value};
+pub use takyonic_core::{Decimal, FieldType, RecordId, TableId, Timestamp, Value};
 /// Storage transaction handle used by long-lived wire sessions.
 pub use takyonic_storage::Transaction;
 
 pub use ast::{
     bind_parameters, parse_interval, AggFunc, AlterAction, Assignment, Ast, BinaryOp,
-    ConflictAction, Cte, Expr, ExprId, ExtendedExpr, FieldDef, FrameBound, IndexKind,
-    IsolationLevel, JoinClause, JoinKind, ListId, OnConflictClause, OrderTerm,
-    Projection as AstProjection, RecordIdLit, SetOpKind, SetScope, Source, Statement,
-    StatementKind, StmtId, SubqueryKind, TableRef, UnaryOp, WindowFrame, WindowFunc, WindowOrder,
+    ConflictAction, CopyDirection, CopyFormat, CopyOptions, CopySpec, Cte, Expr, ExprId,
+    ExtendedExpr, FieldDef, FrameBound, IndexKind, IsolationLevel, JoinClause, JoinKind, ListId,
+    OnConflictClause, OrderTerm, Projection as AstProjection, RecordIdLit, SetOpKind, SetScope,
+    Source, Statement, StatementKind, StmtId, SubqueryKind, TableRef, UnaryOp, WindowFrame,
+    WindowFunc, WindowOrder,
 };
 pub use bytecode::{Compiler, Op, Program, Register};
 pub use cache::{CacheStats, MetadataCache};
@@ -71,3 +72,21 @@ pub use virtual_catalog::{
     NS_PG_CATALOG, NS_PUBLIC,
 };
 pub use vm::{eval_binary, value_cmp, RegValue, RowSlot, Vm, VmOutcome};
+
+/// Parses a PostgreSQL `COPY ... FROM STDIN` / `COPY ... TO STDOUT` statement
+/// into an owned [`CopySpec`], without planning or executing it.
+///
+/// Returns `Ok(None)` when `sql` is a different statement form. The PostgreSQL
+/// wire layer uses this to drive its streaming protocol; the embedded API can
+/// use it for tooling and validation.
+pub fn parse_copy_statement(sql: &str) -> Result<Option<CopySpec>> {
+    use takyonic_core::QueryArena;
+
+    let mut arena = QueryArena::new();
+    let root = PrattParser::new(sql, &mut arena)?.parse()?;
+    let ast = Ast::new(&arena, root)?;
+    match &ast.statement.kind {
+        StatementKind::Copy { spec } => Ok(Some(spec.clone())),
+        _ => Ok(None),
+    }
+}

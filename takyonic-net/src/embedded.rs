@@ -150,6 +150,9 @@ impl Takyonic {
 
     /// Executes one TQL statement.
     pub fn execute(&self, sql: &str) -> Result<QueryResult> {
+        if let Some(result) = crate::auth::maybe_execute_user_management(self, sql)? {
+            return Ok(result);
+        }
         Ok(self.engine.execute(sql)?)
     }
 
@@ -195,6 +198,11 @@ impl Takyonic {
                 out.push_str(&index.to_string());
             } else {
                 out.push(character);
+            }
+        }
+        if params.is_empty() {
+            if let Some(result) = crate::auth::maybe_execute_user_management(self, sql)? {
+                return Ok(result);
             }
         }
         Ok(self.engine.execute_with_params(&out, params)?)
