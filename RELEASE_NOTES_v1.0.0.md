@@ -1,6 +1,6 @@
 # Takyonic v1.0.0 — Release Notes
 
-**Release date:** 2026-12-07 · **Git tag:** `v1.0.0`
+**Release date:** 2026-12-11 · **Git tag:** `v1.0.0`
 
 Takyonic is a pure-Rust hybrid database engine combining a zero-copy record
 format, CRC32 WAL, MVCC Snapshot Isolation, Zone-Map SSTables, a cost-based TQL
@@ -139,12 +139,6 @@ the Wave 0–4 readiness checklist.
 ---
 
 ## Additions and hardening since the first v1.0.0 tag
-
-<!-- DRAFT-BANNER-START: delete this block (through DRAFT-BANNER-END) when v1.0.0 is re-cut. -->
-> **Status: draft.** The `v1.0.0` tag and GitHub release currently point at
-> `6cce5b2`. The plan is to re-cut `v1.0.0` from a later `main` commit; until
-> then these items also live under `[Unreleased]` in `CHANGELOG.md`.
-<!-- DRAFT-BANNER-END -->
 
 This release supersedes the first `v1.0.0` tag (`6cce5b2`) with the protocol
 additions and the concurrency, durability and protocol fixes below. The

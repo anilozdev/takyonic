@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-11
+
+Final v1.0.0 release, superseding the first `v1.0.0` tag (`6cce5b2`).
+
 ### Fixed — concurrency, durability and protocol hardening (`takyonic-storage`, `takyonic-net`)
 
 - Lost updates under snapshot isolation: concurrent group-commit leaders
@@ -102,7 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   all 16 reflection and ORM checks passed; workspace tests 260 default /
   261 `--features simd`.
 
-## [1.0.0] - 2026-12-07
+### Initial v1.0.0 content (first tag, 2026-12-07)
 
 This tag includes the real-client compatibility fixes from `d9b3b48`; every
 item below is part of the released `v1.0.0` tree.
