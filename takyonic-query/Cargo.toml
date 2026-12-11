@@ -3,11 +3,19 @@ name = "takyonic-query"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "TQL parser, cost-based planner and bytecode VM for the Takyonic database engine."
+keywords = ["database","sql","parser","query-planner","vm"]
+categories = ["database-implementations","parser-implementations"]
 
 [dependencies]
-takyonic-core = { path = "../takyonic-core" }
-takyonic-index = { path = "../takyonic-index" }
-takyonic-storage = { path = "../takyonic-storage" }
+takyonic-core.workspace = true
+takyonic-index.workspace = true
+takyonic-storage.workspace = true
 
 [features]
 default = []

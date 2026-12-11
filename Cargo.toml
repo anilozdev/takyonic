@@ -13,6 +13,17 @@ members = [
 version = "1.0.0"
 edition = "2021"
 rust-version = "1.74"
+license = "MIT OR Apache-2.0"
+authors = ["Anıl Öz"]
+repository = "https://github.com/anilozdev/takyonic"
+homepage = "https://github.com/anilozdev/takyonic"
+
+[workspace.dependencies]
+takyonic-core = { version = "1.0.0", path = "takyonic-core" }
+takyonic-storage = { version = "1.0.0", path = "takyonic-storage" }
+takyonic-index = { version = "1.0.0", path = "takyonic-index" }
+takyonic-query = { version = "1.0.0", path = "takyonic-query" }
+takyonic-net = { version = "1.0.0", path = "takyonic-net" }
 
 [workspace.lints.rust]
 # Every crate carries its own `#![forbid(unsafe_code)]`; `takyonic-index`

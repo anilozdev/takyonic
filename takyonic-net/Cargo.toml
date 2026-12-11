@@ -3,13 +3,21 @@ name = "takyonic-net"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Embedded API, TCP server and PostgreSQL wire protocol front end for the Takyonic database engine; ships the takyonic binary."
+keywords = ["database","postgresql","wire-protocol","server","embedded"]
+categories = ["database-implementations","network-programming"]
 
 [dependencies]
-takyonic-query = { path = "../takyonic-query" }
+takyonic-query.workspace = true
 
 [dev-dependencies]
-takyonic-core = { path = "../takyonic-core" }
-takyonic-query = { path = "../takyonic-query" }
+takyonic-core.workspace = true
+takyonic-query.workspace = true
 
 [features]
 default = []

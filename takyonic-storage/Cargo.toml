@@ -3,9 +3,17 @@ name = "takyonic-storage"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Storage engine for Takyonic: CRC32 write-ahead log, memtable, zone-map SSTables, compaction and MVCC snapshots."
+keywords = ["database","storage","mvcc","wal","lsm"]
+categories = ["database-implementations"]
 
 [dependencies]
-takyonic-core = { path = "../takyonic-core" }
+takyonic-core.workspace = true
 
 [lints]
 workspace = true

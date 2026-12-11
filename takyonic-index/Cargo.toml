@@ -3,10 +3,18 @@ name = "takyonic-index"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Secondary, graph, HNSW vector and BM25 full-text indexes for the Takyonic database engine."
+keywords = ["database","index","hnsw","bm25","vector-search"]
+categories = ["database-implementations","data-structures"]
 
 [dependencies]
-takyonic-core = { path = "../takyonic-core" }
-takyonic-storage = { path = "../takyonic-storage" }
+takyonic-core.workspace = true
+takyonic-storage.workspace = true
 
 [features]
 default = []

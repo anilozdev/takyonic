@@ -3,13 +3,18 @@ name = "takyonic-bench"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Deterministic benchmark harness for the Takyonic database engine (not published to crates.io)."
+publish = false
 
 [dependencies]
-takyonic-core = { path = "../takyonic-core" }
-takyonic-storage = { path = "../takyonic-storage" }
-takyonic-index = { path = "../takyonic-index" }
-takyonic-query = { path = "../takyonic-query" }
-takyonic-net = { path = "../takyonic-net" }
+takyonic-core.workspace = true
+takyonic-storage.workspace = true
+takyonic-index.workspace = true
+takyonic-query.workspace = true
+takyonic-net.workspace = true
 
 [features]
 default = []

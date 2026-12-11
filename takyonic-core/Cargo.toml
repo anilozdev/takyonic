@@ -3,6 +3,14 @@ name = "takyonic-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Dependency-free core types, zero-copy record format, errors and arena allocator for the Takyonic database engine."
+keywords = ["database","storage","zero-copy","arena","embedded"]
+categories = ["database-implementations","data-structures"]
 
 [dependencies]
 
