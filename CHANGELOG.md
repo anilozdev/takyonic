@@ -7,11 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-14
+
 ### Added
 
 - Root `llms.txt` (llmstxt.org) linking the README, the five published crate
   docs, the changelog, agent rules, roadmap, and runnable embedded,
-  transaction, and pgwire examples.
+  transaction, and pgwire examples. The same programs are documentation tests.
 
 ### Changed
 
