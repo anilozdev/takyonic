@@ -2,7 +2,7 @@
 
 > Pure-Rust hybrid database engine: zero-copy records, MVCC storage, TQL, and embedded, TCP, and PostgreSQL wire access, with no C or C++ dependencies.
 
-Takyonic 1.0.0 is published as five crates. `takyonic-bench` is a workspace-only benchmark (`publish = false`). Default builds forbid `unsafe` and link only `std`. The snippets below are the runnable examples in `takyonic-net/examples/` and are executed as documentation tests.
+Takyonic workspace `1.0.1` is five crates plus `takyonic-bench` (`publish = false`). The crate-reference links below are the published docs.rs pages for `1.0.0` until `1.0.1` is on crates.io. Default builds forbid `unsafe` and link only `std`. The snippets below are the runnable examples in `takyonic-net/examples/` and are executed as documentation tests.
 
 ## Documentation
 
@@ -174,4 +174,5 @@ fn read_message(stream: &mut TcpStream) -> Result<(u8, Vec<u8>), Box<dyn Error>>
 ## Optional
 
 - [Architecture](https://github.com/anilozdev/takyonic/blob/main/ARCHITECTURE.md): Binary layouts, key encodings, cost formulas, and wire frames.
+- [v1.0.1 release notes](https://github.com/anilozdev/takyonic/blob/main/RELEASE_NOTES_v1.0.1.md): Patch notes for the ticket-lock handoff and `llms.txt`.
 - [v1.0.0 release notes](https://github.com/anilozdev/takyonic/blob/main/RELEASE_NOTES_v1.0.0.md): Sign-off notes for the published 1.0.0 tree.
