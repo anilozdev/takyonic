@@ -123,6 +123,9 @@ pub struct Takyonic {
 
 impl Takyonic {
     /// Opens (or creates) a database at `path`.
+    ///
+    /// # Examples
+    #[doc = concat!("\n```rust\n", include_str!("../examples/embed.rs"), "```\n")]
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         let engine = QueryEngine::open(&path)?;
@@ -209,6 +212,9 @@ impl Takyonic {
     }
 
     /// Runs a closure as a unit of work; errors from the closure are propagated.
+    ///
+    /// # Examples
+    #[doc = concat!("\n```rust\n", include_str!("../examples/transaction.rs"), "```\n")]
     pub fn transaction<T, F>(&self, work: F) -> Result<T>
     where
         F: FnOnce(&Self) -> Result<T>,
