@@ -118,6 +118,9 @@ pub struct PgServer {
 
 impl PgServer {
     /// Binds a PostgreSQL wire listener.
+    ///
+    /// # Examples
+    #[doc = concat!("\n```rust\n", include_str!("../examples/pgwire.rs"), "```\n")]
     pub fn bind(config: PgConfig, db: Takyonic) -> Result<Self> {
         let listener = TcpListener::bind(&config.address)?;
         listener.set_nonblocking(true)?;
