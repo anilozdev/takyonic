@@ -206,6 +206,8 @@ struct EngineInner {
     /// visible, letting new snapshots miss committed writes (lost updates).
     /// The lock is FIFO: with a plain Mutex a just-released thread can barge
     /// back in and starve longer-waiting committers for tens of milliseconds.
+    /// Unlock wakes only the next ticket's condvar, so the handoff stays fair
+    /// without a thundering herd on every batch.
     commit_pipeline: TicketLock,
     wal: Mutex<WalWriter>,
     group: Mutex<GroupState>,

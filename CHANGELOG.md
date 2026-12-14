@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The FIFO commit-pipeline lock wakes the next ticket holder directly instead
+  of every waiter. Arrival order is unchanged. On a 4-core Linux host with the
+  WAL on tmpfs (`takyonic-bench --filter wal`, three runs, rustc 1.100.1),
+  16-thread immediate commit throughput rose from a median of about 53.0k to
+  99.7k tx/s and that case's median p99 fell from about 0.38 ms to 0.19 ms.
+  Eight-thread immediate throughput rose from about 73.8k to 94.3k tx/s with
+  a lower p99. Coalesced throughput stayed within run-to-run noise.
+
 ## [1.0.0] - 2026-12-11
 
 Final v1.0.0 release, superseding the first `v1.0.0` tag (`6cce5b2`).
