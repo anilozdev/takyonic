@@ -43,9 +43,10 @@ remain the fenced snippets in that file and are also documentation tests.
 
 ### Maintenance
 
-No dependency, audit, or workflow change shipped in this patch. `Cargo.lock`
-contains only the six workspace crates, and the workflows remain on
-`actions/checkout@v7`, `Swatinem/rust-cache@v2`, and
+No dependency, audit, or workflow change shipped in this patch. On rustc
+1.100.1, `cargo clippy --workspace --all-targets -- -D warnings` was clean,
+`Cargo.lock` contains only the six workspace crates, and the workflows remain
+on `actions/checkout@v7`, `Swatinem/rust-cache@v2`, and
 `dtolnay/rust-toolchain@stable`.
 
 ## Guarantees
