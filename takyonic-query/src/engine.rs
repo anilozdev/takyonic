@@ -1024,9 +1024,7 @@ impl QueryEngine {
                 };
                 let outcome = Vm::new(program).with_runtime(runtime).run(&mut tx)?;
                 tx.commit_owned()?;
-                for row in rows {
-                    self.stats.observe(&self.table_name(plan), row)?;
-                }
+                self.stats.observe_rows(&self.table_name(plan), rows)?;
                 Ok(returned.unwrap_or(QueryResult::Affected(outcome.affected)))
             }
             PlanKind::SystemSet { scope, name, value } => Ok(QueryResult::Message(format!(
@@ -1262,6 +1260,40 @@ mod tests {
             assert_eq!(rows[2][1], Value::Int64(1));
             let _ = std::fs::remove_dir_all(&dir);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn multi_row_insert_updates_statistics_with_bounded_wal_syncs() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "takyonic-query-insert-stats-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = QueryEngine::open(&dir)?;
+        db.execute("CREATE TABLE wt FLEXIBLE (id STRING, ts INT, v INT, grp STRING)")?;
+        let before = db.storage().group_commit_stats()?.wal_syncs;
+        db.execute(
+            "INSERT INTO wt (id, ts, v, grp) VALUES \
+             ('x0', 1, 1, 'a'), ('x1', 2, 1, 'a'), ('x2', 3, 1, 'a'), ('x3', 4, 1, 'a'), \
+             ('x4', 5, 1, 'a'), ('x5', 6, 1, 'a'), ('x6', 7, 1, 'a'), ('x7', 8, 1, 'a'), \
+             ('x8', 9, 1, 'a'), ('x9', 10, 1, 'a'), ('x10', 11, 1, 'a'), ('x11', 12, 1, 'a'), \
+             ('x12', 13, 1, 'a'), ('x13', 14, 1, 'a'), ('x14', 15, 1, 'a'), ('x15', 16, 1, 'a'), \
+             ('x16', 17, 1, 'a'), ('x17', 18, 1, 'a'), ('x18', 19, 1, 'a'), ('x19', 20, 1, 'a'), \
+             ('x20', 21, 1, 'a'), ('x21', 22, 1, 'a'), ('x22', 23, 1, 'a'), ('x23', 24, 1, 'a'), \
+             ('x24', 25, 1, 'a')",
+        )?;
+        let syncs = db
+            .storage()
+            .group_commit_stats()?
+            .wal_syncs
+            .saturating_sub(before);
+        assert!(
+            syncs <= 3,
+            "25-row INSERT synced the WAL {syncs} times; statistics must be persisted once per statement"
+        );
+        assert_eq!(db.stats().load("wt")?.row_count, 25);
+        let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
 }

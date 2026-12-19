@@ -89,6 +89,7 @@ impl Server {
                                     let _ = stream.shutdown(Shutdown::Both);
                                     continue;
                                 }
+                                let _ = stream.set_nodelay(true);
                                 connections.fetch_add(1, Ordering::AcqRel);
                                 let db = db.clone();
                                 let shutdown = Arc::clone(&shutdown);
@@ -166,6 +167,7 @@ fn send(stream: &mut TcpStream, kind: MessageType, request_id: u64, payload: &[u
 
 fn serve_client(mut stream: TcpStream, db: Takyonic, shutdown: Arc<AtomicBool>, timeout: Duration) {
     let _ = stream.set_nonblocking(false);
+    let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
     while !shutdown.load(Ordering::Acquire) {

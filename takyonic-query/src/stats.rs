@@ -495,17 +495,32 @@ impl StatsStore {
 
     /// Incrementally observes one inserted row (histograms are rebuilt by ANALYZE).
     pub fn observe(&self, table: &str, fields: &[(String, Value)]) -> Result<()> {
+        let row = fields.to_vec();
+        self.observe_rows(table, std::slice::from_ref(&row))
+    }
+
+    /// Incrementally observes every row of one INSERT in a single statistics commit.
+    ///
+    /// Persisting once per row turned a 25-row INSERT into 25 extra WAL syncs
+    /// and made debug-mode bulk loads exceed client socket timeouts on slow
+    /// `fsync` hosts.
+    pub fn observe_rows(&self, table: &str, rows: &[Vec<(String, Value)>]) -> Result<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
         // Concurrent writers share the same stats key; retry on a stale
         // snapshot so a write-write conflict never loses an observation.
         for _ in 0..8 {
             let mut stats = self.load(table)?;
-            stats.row_count = stats.row_count.saturating_add(1);
-            for (name, value) in fields {
-                let field = ensure_field(&mut stats, name);
-                if value.is_null() {
-                    field.null_count += 1;
+            for fields in rows {
+                stats.row_count = stats.row_count.saturating_add(1);
+                for (name, value) in fields {
+                    let field = ensure_field(&mut stats, name);
+                    if value.is_null() {
+                        field.null_count += 1;
+                    }
+                    field.hll.insert(&value_fingerprint(name, value));
                 }
-                field.hll.insert(&value_fingerprint(name, value));
             }
             stats
                 .fields

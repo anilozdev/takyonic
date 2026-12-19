@@ -15,6 +15,15 @@ use std::time::Duration;
 use takyonic_net::pgwire::{PgConfig, PgServer};
 use takyonic_net::Takyonic;
 
+/// Per-read/write socket timeout for the SLT client and `PgServer`.
+///
+/// Debug-mode Windows CI runs the four corpus tests concurrently. File 09
+/// issues large multi-row INSERTs plus window/`TIME_BUCKET` queries, and a
+/// 15-second timeout sat too close to that load. Sixty seconds still fails a
+/// hung statement instead of waiting out the job timeout, and it does not
+/// skip any corpus file.
+const SLT_SOCKET_TIMEOUT: Duration = Duration::from_secs(60);
+
 #[derive(Clone, Copy, Debug)]
 enum Mode {
     Simple,
@@ -82,8 +91,9 @@ fn frame(tag: u8, body: &[u8]) -> Vec<u8> {
 impl Client {
     fn connect(address: SocketAddr) -> Result<Self, Box<dyn Error>> {
         let mut stream = TcpStream::connect(address)?;
-        stream.set_read_timeout(Some(Duration::from_secs(15)))?;
-        stream.set_write_timeout(Some(Duration::from_secs(15)))?;
+        stream.set_nodelay(true)?;
+        stream.set_read_timeout(Some(SLT_SOCKET_TIMEOUT))?;
+        stream.set_write_timeout(Some(SLT_SOCKET_TIMEOUT))?;
         let mut startup = Vec::new();
         startup.extend_from_slice(&196_608_i32.to_be_bytes());
         startup.extend_from_slice(b"user\0postgres\0database\0takyonic\0\0");
@@ -102,6 +112,7 @@ impl Client {
 
     fn send(&mut self, tag: u8, body: &[u8]) -> Result<(), Box<dyn Error>> {
         self.stream.write_all(&frame(tag, body))?;
+        self.stream.flush()?;
         Ok(())
     }
 
@@ -371,7 +382,7 @@ fn run_file(name: &str, mode: Mode, vectorized: bool) -> Result<(), Box<dyn Erro
     let mut server = PgServer::bind(
         PgConfig {
             address: "127.0.0.1:0".to_owned(),
-            timeout: Duration::from_secs(15),
+            timeout: SLT_SOCKET_TIMEOUT,
         },
         db,
     )?;
@@ -381,9 +392,17 @@ fn run_file(name: &str, mode: Mode, vectorized: bool) -> Result<(), Box<dyn Erro
     let mut executed = 0_usize;
     for record in &records {
         let messages = match mode {
-            Mode::Simple => client.simple(&record.sql)?,
-            Mode::Extended => client.extended(&record.sql)?,
-        };
+            Mode::Simple => client.simple(&record.sql),
+            Mode::Extended => client.extended(&record.sql),
+        }
+        .map_err(|error| {
+            format!(
+                "{}\nline {}: socket or protocol failure\nSQL: {}\n{error}",
+                path.display(),
+                record.line,
+                record.sql
+            )
+        })?;
         match &record.kind {
             Kind::StatementOk => {
                 if has_error(&messages) {
@@ -537,7 +556,7 @@ fn transaction_status_and_disconnect_rollback() -> Result<(), Box<dyn Error>> {
     let mut server = PgServer::bind(
         PgConfig {
             address: "127.0.0.1:0".to_owned(),
-            timeout: Duration::from_secs(15),
+            timeout: SLT_SOCKET_TIMEOUT,
         },
         db,
     )?;

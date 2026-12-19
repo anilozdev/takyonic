@@ -168,6 +168,11 @@ impl PgServer {
                     while !shutdown.load(Ordering::Acquire) {
                         match listener.accept() {
                             Ok((stream, _)) => {
+                                // Extended Query writes several small replies
+                                // before Sync. Nagle plus delayed ACK stalls
+                                // each of those packets by ~40 ms on Linux and
+                                // ~200 ms on Windows unless TCP_NODELAY is set.
+                                let _ = stream.set_nodelay(true);
                                 let db = db.clone();
                                 let shutdown = Arc::clone(&shutdown);
                                 let client_auth = auth_config.clone();
@@ -2441,6 +2446,7 @@ fn serve(
     auth_config: AuthConfig,
 ) {
     let _ = stream.set_nonblocking(false);
+    let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
     match startup(&mut stream, &db, &auth_config) {

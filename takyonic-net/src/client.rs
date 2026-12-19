@@ -21,6 +21,7 @@ impl TcpClient {
     /// Connects to `address` and performs a handshake.
     pub fn connect(address: impl ToSocketAddrs) -> Result<Self> {
         let stream = TcpStream::connect(address)?;
+        stream.set_nodelay(true)?;
         stream.set_read_timeout(Some(ServerConfig::default().socket_timeout))?;
         stream.set_write_timeout(Some(ServerConfig::default().socket_timeout))?;
         let mut client = Self {

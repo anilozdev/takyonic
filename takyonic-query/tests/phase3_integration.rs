@@ -275,7 +275,10 @@ fn clustered_range_scan_prunes_sstable_blocks_after_analyze() -> BoxResult<()> {
     let dir = temp_dir("zone");
     let db = QueryEngine::open(&dir)?;
     db.execute("CREATE TABLE t FLEXIBLE (id STRING, age INT)")?;
-    for chunk in 0..4 {
+    // 300 user rows are enough for several 4 KiB SSTable blocks on their own.
+    // The previous 100-row load only exceeded four blocks because per-row
+    // statistics commits inflated the flushed table.
+    for chunk in 0..12 {
         let mut sql = String::from("INSERT INTO t (id, age) VALUES ");
         for index in 0..25_u32 {
             let number = chunk * 25 + index;
