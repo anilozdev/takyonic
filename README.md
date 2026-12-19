@@ -5,16 +5,18 @@ zone-map SSTables, TQL with a cost-based optimizer and bytecode VM, unified
 secondary/graph/HNSW/BM25 indexes, embedded + TCP + PostgreSQL wire access,
 and deterministic Raft clustering.
 
-The workspace manifests declare `1.0.1`. The annotated `v1.0.0` tag points
-at the previous release, including the real-client compatibility fixes from
-`d9b3b48`. Waves 1–4 (expressions, subqueries/set operations, transaction
-modes/isolation, and the exhaustive 522-assertion corpus with vectorized-vs-row
-parity) are complete, and live external clients passed: `psql (PostgreSQL)
-17.12` Simple Query 15/15 and `psycopg 3.3.9` Extended Query 14/14. The untagged
-`v1.1` work adds pure-`std` SCRAM-SHA-256 authentication and PostgreSQL v3
-`COPY FROM STDIN` / `COPY TO STDOUT` streaming. Final verification of `1.0.0`
-was **291 passed** by default and **292 passed** with `--features simd`. See
-[`ROADMAP.md`](ROADMAP.md), [`CHANGELOG.md`](CHANGELOG.md),
+The workspace manifests declare `1.0.2`. The annotated `v1.0.1` tag points
+at the previous release. The annotated `v1.0.0` tag includes the real-client
+compatibility fixes from `d9b3b48`. Waves 1–4 (expressions, subqueries/set
+operations, transaction modes/isolation, and the exhaustive 522-assertion
+corpus with vectorized-vs-row parity) are complete, and live external clients
+passed: `psql (PostgreSQL) 17.12` Simple Query 15/15 and `psycopg 3.3.9`
+Extended Query 14/14. The untagged `v1.1` work adds pure-`std` SCRAM-SHA-256
+authentication and PostgreSQL v3 `COPY FROM STDIN` / `COPY TO STDOUT`
+streaming. Final verification of `1.0.0` was **291 passed** by default and
+**292 passed** with `--features simd`. See [`ROADMAP.md`](ROADMAP.md),
+[`CHANGELOG.md`](CHANGELOG.md),
+[`RELEASE_NOTES_v1.0.2.md`](RELEASE_NOTES_v1.0.2.md),
 [`RELEASE_NOTES_v1.0.1.md`](RELEASE_NOTES_v1.0.1.md) and
 [`RELEASE_NOTES_v1.0.0.md`](RELEASE_NOTES_v1.0.0.md).
 
@@ -90,8 +92,8 @@ runs one statement and exits. Standard PostgreSQL drivers can connect to the
 `--pg-listen` port (protocol 3.0); the binary TCP port uses the framed `TKYN`
 protocol implemented by `TcpClient`.
 
-Both binaries support `-V` / `--version` (printing `takyonic 1.0.1` and
-`takyonic-bench 1.0.1`) and `-h` / `--help`. The server CLI documents
+Both binaries support `-V` / `--version` (printing `takyonic 1.0.2` and
+`takyonic-bench 1.0.2`) and `-h` / `--help`. The server CLI documents
 `--data-dir`, `--listen`, `--pg-listen`, `--exec`, `--backup`, `--restore`,
 `--auth`, `--password`, `--password-env`, `--version`, and `--help` with
 examples; the benchmark CLI documents `--filter`,
@@ -125,7 +127,7 @@ SELECT id FROM public.users;
 `pg_class` uses stable OIDs for tables (`relkind='r'`) and indexes (`'i'`).
 Postfix casts (`expr::int4`, `::int8`, `::float8`, `::bool`, `::numeric`,
 `::timestamp`, `::text`, `::regclass`, `::regtype`) work in any expression.
-Handshake functions `version()` (reports `PostgreSQL 16.0 (Takyonic 1.0.1)`),
+Handshake functions `version()` (reports `PostgreSQL 16.0 (Takyonic 1.0.2)`),
 `current_database()`, `current_schema()`, and `current_user()` execute without
 `FROM`, so driver version sniffing succeeds. `SET SESSION/LOCAL`, `SET NAMES`,
 and `SHOW` are supported with per-connection overrides in the wire session.

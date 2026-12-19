@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-19
+
 ### Fixed
 
 - Multi-row `INSERT` now updates table statistics in one WAL commit instead of
