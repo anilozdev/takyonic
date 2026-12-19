@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use takyonic_net::embedded::Takyonic;
 use takyonic_net::{PgConfig, PgServer};
@@ -428,6 +428,39 @@ fn pipelined_errors_are_discarded_until_sync() -> Result<(), Box<dyn Error>> {
     let recovered = client.until(b'Z')?;
     assert_eq!(data_rows(&recovered), 3);
     assert_eq!(recovered.last().map(|m| m.tag), Some(b'Z'));
+
+    client.stream.shutdown(Shutdown::Both)?;
+    server.shutdown();
+    server.join()?;
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+#[test]
+fn extended_query_round_trips_are_not_stalled_by_nagle() -> Result<(), Box<dyn Error>> {
+    let (dir, _db, mut server) = setup()?;
+    let mut client = Client::connect(server.address()?)?;
+    client.stream.set_nodelay(true)?;
+
+    // Each iteration is a full Parse/Bind/Describe/Execute/Sync exchange.
+    // Without TCP_NODELAY on the accepted socket, Nagle plus delayed ACK
+    // adds about 40 ms per statement on Linux and about 200 ms on Windows.
+    const ROUNDS: u32 = 24;
+    let start = Instant::now();
+    for _ in 0..ROUNDS {
+        client.send(b'P', &parse_body("", "SELECT 1", &[]))?;
+        client.send(b'B', &bind_body("", "", &[], &[], &[]))?;
+        client.send(b'D', &describe_body(b'P', ""))?;
+        client.send(b'E', &execute_body("", 0))?;
+        client.send(b'S', &[])?;
+        let messages = client.until(b'Z')?;
+        assert_eq!(data_rows(&messages), 1);
+    }
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(600),
+        "24 extended queries took {elapsed:?}; accepted sockets must disable Nagle"
+    );
 
     client.stream.shutdown(Shutdown::Both)?;
     server.shutdown();

@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Multi-row `INSERT` now updates table statistics in one WAL commit instead of
+  one commit per row. A 25-row insert previously issued 26 durability syncs
+  (one for the data and one per statistics observation).
+- PostgreSQL and binary TCP servers set `TCP_NODELAY` on accepted sockets.
+  Extended-query replies are small packets; Nagle plus delayed ACK added about
+  40 ms per statement on Linux and could stall Windows CI long enough for the
+  SLT harness 15-second read timeout to fire.
+- The SLT harness uses a 60-second socket timeout, enables `TCP_NODELAY` on
+  the client, and reports the failing SQL when a socket error occurs. Coverage
+  of the `.slt` corpus is unchanged.
+
+### Changed
+
+- `llms.txt` crate-reference links now point at docs.rs `/latest/` pages.
+
 ## [1.0.1] - 2026-12-14
 
 ### Added

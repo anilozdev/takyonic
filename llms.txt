@@ -2,7 +2,7 @@
 
 > Pure-Rust hybrid database engine: zero-copy records, MVCC storage, TQL, and embedded, TCP, and PostgreSQL wire access, with no C or C++ dependencies.
 
-Takyonic workspace `1.0.1` is five crates plus `takyonic-bench` (`publish = false`). The crate-reference links below are the published docs.rs pages for `1.0.0` until `1.0.1` is on crates.io. Default builds forbid `unsafe` and link only `std`. The snippets below are the runnable examples in `takyonic-net/examples/` and are executed as documentation tests.
+Takyonic workspace `1.0.1` is five crates plus `takyonic-bench` (`publish = false`). The crate-reference links below use docs.rs `/latest/` so they stay current across releases. Default builds forbid `unsafe` and link only `std`. The snippets below are the runnable examples in `takyonic-net/examples/` and are executed as documentation tests.
 
 ## Documentation
 
@@ -13,11 +13,11 @@ Takyonic workspace `1.0.1` is five crates plus `takyonic-bench` (`publish = fals
 
 ## Crate reference
 
-- [takyonic-core](https://docs.rs/takyonic-core/1.0.0/takyonic_core/): Values, zero-copy records, the arena allocator, and errors.
-- [takyonic-storage](https://docs.rs/takyonic-storage/1.0.0/takyonic_storage/): WAL, MemTable, SSTables, compaction, and MVCC.
-- [takyonic-index](https://docs.rs/takyonic-index/1.0.0/takyonic_index/): Secondary indexes, graph edges, HNSW, and BM25.
-- [takyonic-query](https://docs.rs/takyonic-query/1.0.0/takyonic_query/): Pratt parser, cost-based planner, and bytecode VM.
-- [takyonic-net](https://docs.rs/takyonic-net/1.0.0/takyonic_net/): Embedded API (`Takyonic::open`), binary TCP, and PostgreSQL wire server.
+- [takyonic-core](https://docs.rs/takyonic-core/latest/takyonic_core/): Values, zero-copy records, the arena allocator, and errors.
+- [takyonic-storage](https://docs.rs/takyonic-storage/latest/takyonic_storage/): WAL, MemTable, SSTables, compaction, and MVCC.
+- [takyonic-index](https://docs.rs/takyonic-index/latest/takyonic_index/): Secondary indexes, graph edges, HNSW, and BM25.
+- [takyonic-query](https://docs.rs/takyonic-query/latest/takyonic_query/): Pratt parser, cost-based planner, and bytecode VM.
+- [takyonic-net](https://docs.rs/takyonic-net/latest/takyonic_net/): Embedded API (`Takyonic::open`), binary TCP, and PostgreSQL wire server.
 
 ## Examples
 

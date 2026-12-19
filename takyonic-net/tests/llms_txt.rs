@@ -29,11 +29,11 @@ fn llms_txt_embeds_the_example_sources() {
         "https://github.com/anilozdev/takyonic/blob/main/CHANGELOG.md",
         "https://github.com/anilozdev/takyonic/blob/main/AGENTS.md",
         "https://github.com/anilozdev/takyonic/blob/main/ROADMAP.md",
-        "https://docs.rs/takyonic-core/1.0.0/takyonic_core/",
-        "https://docs.rs/takyonic-storage/1.0.0/takyonic_storage/",
-        "https://docs.rs/takyonic-index/1.0.0/takyonic_index/",
-        "https://docs.rs/takyonic-query/1.0.0/takyonic_query/",
-        "https://docs.rs/takyonic-net/1.0.0/takyonic_net/",
+        "https://docs.rs/takyonic-core/latest/takyonic_core/",
+        "https://docs.rs/takyonic-storage/latest/takyonic_storage/",
+        "https://docs.rs/takyonic-index/latest/takyonic_index/",
+        "https://docs.rs/takyonic-query/latest/takyonic_query/",
+        "https://docs.rs/takyonic-net/latest/takyonic_net/",
     ] {
         assert!(llms.contains(url), "llms.txt is missing {url}");
     }
