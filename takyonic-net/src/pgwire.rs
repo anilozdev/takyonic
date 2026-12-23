@@ -2314,14 +2314,19 @@ fn copy_out(
     stream: &mut TcpStream,
     spec: &CopySpec,
     db: &Takyonic,
-    session: &PgSession,
+    session: &mut PgSession,
 ) -> Result<()> {
     let sql = match (&spec.query, spec.columns.is_empty()) {
         (Some(query), _) => query.clone(),
         (None, true) => format!("SELECT * FROM {}", spec.table),
         (None, false) => format!("SELECT {} FROM {}", spec.columns.join(", "), spec.table),
     };
-    let result = db.engine().execute_with_params(&sql, &[])?;
+    // COPY TO must observe the same MVCC snapshot as other statements in an
+    // open BEGIN block. A fresh auto-commit read would hide uncommitted writes.
+    let result = match session.transaction.as_mut() {
+        Some(tx) => db.engine().execute_with_transaction(&sql, &[], tx),
+        None => db.engine().execute_with_params(&sql, &[]),
+    }?;
     let (columns, rows) = match result {
         QueryResult::Rows { columns, rows } => (columns, rows),
         other => {

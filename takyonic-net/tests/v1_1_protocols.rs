@@ -576,3 +576,59 @@ fn copy_to_stdout_csv_and_text() -> Result<(), Box<dyn Error>> {
     fs::remove_dir_all(&dir)?;
     Ok(())
 }
+
+#[test]
+fn copy_to_stdout_sees_uncommitted_rows_in_the_session_transaction() -> Result<(), Box<dyn Error>> {
+    let (dir, mut svr) = copy_setup("copy-out-tx")?;
+    let address = svr.address()?;
+    let (mut client, _) = Client::connect(address, "postgres", None)?;
+    client
+        .simple("INSERT INTO items (id, name, qty, note) VALUES ('seen', 'committed', 1, 'a')")?;
+
+    client.simple("BEGIN")?;
+    client.simple(
+        "INSERT INTO items (id, name, qty, note) VALUES ('uncommitted', 'pending', 2, 'b')",
+    )?;
+    let copy = client.simple("COPY items (id, name) TO STDOUT (FORMAT text)")?;
+    assert!(copy.iter().any(|m| m.tag == b'H'), "{copy:?}");
+    let payload: Vec<u8> = copy
+        .iter()
+        .filter(|m| m.tag == b'd')
+        .flat_map(|m| m.body.iter().copied())
+        .collect();
+    let text = String::from_utf8(payload)?;
+    assert!(
+        text.contains("seen\tcommitted\n"),
+        "COPY TO missed the committed row: {text:?}"
+    );
+    assert!(
+        text.contains("uncommitted\tpending\n"),
+        "COPY TO must read the open session transaction: {text:?}"
+    );
+    assert!(
+        copy.iter()
+            .any(|m| m.tag == b'C' && m.text().contains("COPY 2")),
+        "{copy:?}"
+    );
+    client.simple("ROLLBACK")?;
+
+    let after = client.simple("COPY items (id) TO STDOUT (FORMAT text)")?;
+    let after_text = String::from_utf8(
+        after
+            .iter()
+            .filter(|m| m.tag == b'd')
+            .flat_map(|m| m.body.iter().copied())
+            .collect(),
+    )?;
+    assert!(after_text.contains("seen\n"), "{after_text:?}");
+    assert!(
+        !after_text.contains("uncommitted"),
+        "rolled-back COPY source leaked: {after_text:?}"
+    );
+
+    drop(client);
+    svr.shutdown();
+    svr.join()?;
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}
