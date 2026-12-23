@@ -646,7 +646,7 @@ joined relations expose that name, returning `QueryError::Semantic` with
 columns resolve normally. The handshake version string is
 `concat!("PostgreSQL 16.0 (Takyonic ", env!("CARGO_PKG_VERSION"), ")")`, and
 the pgwire `server_version` ParameterStatus is `concat!("takyonic-",
-env!("CARGO_PKG_VERSION"))`, so both track crate version `1.0.2`.
+env!("CARGO_PKG_VERSION"))`, so both track crate version `1.0.3`.
 
 #### PostgreSQL driver compatibility layer
 
@@ -668,7 +668,7 @@ implicit `public` search path. The planner materialises `ScanPlan::VirtualRows`
 and reuses the normal projection/filter/sort/limit bytecode. `SELECT` without
 `FROM` produces one synthetic row so `SELECT version()` works.
 
-Handshake functions `version()` → `"PostgreSQL 16.0 (Takyonic 1.0.2)"`,
+Handshake functions `version()` → `"PostgreSQL 16.0 (Takyonic 1.0.3)"`,
 `current_database()`, `current_schema()`, `current_user()` compile to
 `Op::EvalSystem`. Postfix `::type` casts (`expr::int4`, `::int8`, `::float8`,
 `::bool`, `::numeric`, `::timestamp`, `::text`, `::regclass`, `::regtype`)
@@ -1078,7 +1078,7 @@ client -> GSSENCRequest       [len i32][80877104]     (optional libpq probe)
 server -> 'N'                 [single byte: GSS unavailable]
 client -> StartupMessage      [len i32][protocol 196608][key\0value\0 ... \0]
 server -> AuthenticationOk    'R' [len i32][0 i32]
-server -> ParameterStatus     'S' [len i32]["server_version\0takyonic-1.0.2\0"]
+server -> ParameterStatus     'S' [len i32]["server_version\0takyonic-1.0.3\0"]
 server -> BackendKeyData      'K' [len i32][pid i32][secret i32]
 server -> ReadyForQuery       'Z' [len i32]['I']
 client -> Simple Query        'Q' [len i32]["TQL statement\0"]
