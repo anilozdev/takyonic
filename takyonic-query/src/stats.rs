@@ -536,6 +536,48 @@ impl StatsStore {
         })
     }
 
+    /// Decrements `row_count` after DELETE. Field sketches stay until ANALYZE.
+    ///
+    /// HyperLogLog cannot remove observations, so distinct-value estimates are
+    /// rebuilt by `ANALYZE`. Persisting once per statement keeps DELETE on the
+    /// same durability budget as batched INSERT statistics.
+    pub fn observe_deletes(&self, table: &str, count: u64) -> Result<()> {
+        if count == 0 {
+            return Ok(());
+        }
+        for _ in 0..8 {
+            let mut stats = self.load(table)?;
+            stats.row_count = stats.row_count.saturating_sub(count);
+            match self.save(&stats) {
+                Ok(()) => return Ok(()),
+                Err(QueryError::Storage(StorageError::WriteConflict { .. })) => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(QueryError::Internal {
+            message: "statistics update conflicted repeatedly".to_owned(),
+        })
+    }
+
+    /// Clears `row_count` after TRUNCATE. Field sketches stay until ANALYZE.
+    pub fn observe_truncate(&self, table: &str) -> Result<()> {
+        for _ in 0..8 {
+            let mut stats = self.load(table)?;
+            if stats.row_count == 0 {
+                return Ok(());
+            }
+            stats.row_count = 0;
+            match self.save(&stats) {
+                Ok(()) => return Ok(()),
+                Err(QueryError::Storage(StorageError::WriteConflict { .. })) => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(QueryError::Internal {
+            message: "statistics update conflicted repeatedly".to_owned(),
+        })
+    }
+
     /// Estimated selectivity in `(0, 1]` for a predicate on one field.
     pub fn selectivity(
         &self,
@@ -676,6 +718,31 @@ mod tests {
         let mut bad = bytes.clone();
         bad.pop();
         assert!(TableStats::from_bytes(&bad, "users").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn observe_deletes_and_truncate_adjust_row_count() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("takyonic-stats-dml-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let engine = takyonic_storage::StorageEngine::open(&dir)?;
+        let store = StatsStore::new(engine);
+        store.observe_rows(
+            "users",
+            &[
+                vec![("id".to_owned(), Value::String("a".to_owned()))],
+                vec![("id".to_owned(), Value::String("b".to_owned()))],
+                vec![("id".to_owned(), Value::String("c".to_owned()))],
+            ],
+        )?;
+        assert_eq!(store.load("users")?.row_count, 3);
+        store.observe_deletes("users", 2)?;
+        assert_eq!(store.load("users")?.row_count, 1);
+        store.observe_deletes("users", 0)?;
+        assert_eq!(store.load("users")?.row_count, 1);
+        store.observe_truncate("users")?;
+        assert_eq!(store.load("users")?.row_count, 0);
+        let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
 }

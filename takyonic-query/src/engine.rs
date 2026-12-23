@@ -633,6 +633,7 @@ impl QueryEngine {
             None => TxHandle::Owned(self.engine.begin_read_write()),
         };
         let mut affected = 0_u64;
+        let mut inserted_rows = Vec::new();
         let mut output = Vec::new();
         for row in rows {
             let id_value = row
@@ -711,6 +712,7 @@ impl QueryEngine {
             } else {
                 tx.put(key.clone(), crate::row::encode_row(row)?)?;
                 self.runtime.on_insert(&mut tx, *table_id, &key, row)?;
+                inserted_rows.push(row.clone());
                 let mut columns: Vec<String> = row.iter().map(|(name, _)| name.clone()).collect();
                 let mut values: Vec<Value> = row.iter().map(|(_, value)| value.clone()).collect();
                 for (name, value) in row {
@@ -722,6 +724,8 @@ impl QueryEngine {
             }
         }
         tx.commit_owned()?;
+        self.stats
+            .observe_rows(&self.table_name_for_id(*table_id), &inserted_rows)?;
         if returning.is_empty() {
             Ok(QueryResult::Affected(affected))
         } else {
@@ -951,6 +955,7 @@ impl QueryEngine {
                 handle.commit_owned()?;
                 self.cache.invalidate();
                 self.runtime.invalidate_fts_cache();
+                self.stats.observe_truncate(name)?;
                 Ok(QueryResult::Message(format!("truncated table {name}")))
             }
             PlanKind::Relate {
@@ -1078,6 +1083,10 @@ impl QueryEngine {
                     if plan.is_read_only() {
                         return Ok(self.select_result(outcome));
                     }
+                    if matches!(&plan.kind, PlanKind::Delete { .. }) {
+                        self.stats
+                            .observe_deletes(&self.table_name(plan), outcome.affected)?;
+                    }
                     let updated_return = if let PlanKind::Update { return_select, .. } = &plan.kind
                     {
                         match return_select {
@@ -1096,11 +1105,18 @@ impl QueryEngine {
     }
 
     fn table_name(&self, plan: &PhysicalPlan) -> String {
-        // INSERT plans carry the table id; resolve the name for statistics.
+        // DML plans carry the table id; resolve the name for statistics.
         let table_id = match &plan.kind {
-            PlanKind::Insert { table_id, .. } => *table_id,
+            PlanKind::Insert { table_id, .. }
+            | PlanKind::Update { table_id, .. }
+            | PlanKind::Delete { table_id, .. }
+            | PlanKind::Truncate { table_id, .. } => *table_id,
             _ => return String::new(),
         };
+        self.table_name_for_id(table_id)
+    }
+
+    fn table_name_for_id(&self, table_id: takyonic_core::TableId) -> String {
         self.catalog
             .list()
             .ok()
@@ -1293,6 +1309,75 @@ mod tests {
             "25-row INSERT synced the WAL {syncs} times; statistics must be persisted once per statement"
         );
         assert_eq!(db.stats().load("wt")?.row_count, 25);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn delete_truncate_and_on_conflict_keep_row_count_statistics() -> Result<()> {
+        let dir =
+            std::env::temp_dir().join(format!("takyonic-query-dml-stats-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = QueryEngine::open(&dir)?;
+        db.execute("CREATE TABLE wt FLEXIBLE (id STRING, v INT)")?;
+        db.execute(
+            "INSERT INTO wt (id, v) VALUES ('a', 1), ('b', 2), ('c', 3), ('d', 4), ('e', 5)",
+        )?;
+        assert_eq!(db.stats().load("wt")?.row_count, 5);
+
+        let before_delete = db.storage().group_commit_stats()?.wal_syncs;
+        db.execute("DELETE FROM wt WHERE v >= 4")?;
+        let delete_syncs = db
+            .storage()
+            .group_commit_stats()?
+            .wal_syncs
+            .saturating_sub(before_delete);
+        assert!(
+            delete_syncs <= 3,
+            "multi-row DELETE synced the WAL {delete_syncs} times; statistics must be persisted once per statement"
+        );
+        assert_eq!(
+            db.stats().load("wt")?.row_count,
+            3,
+            "DELETE must decrement live row_count"
+        );
+
+        db.execute("UPDATE wt SET v = 20 WHERE id = 'a'")?;
+        assert_eq!(
+            db.stats().load("wt")?.row_count,
+            3,
+            "UPDATE must not change row_count"
+        );
+
+        db.execute(
+            "INSERT INTO wt (id, v) VALUES ('c', 30) ON CONFLICT (id) DO UPDATE SET v = EXCLUDED.v",
+        )?;
+        assert_eq!(
+            db.stats().load("wt")?.row_count,
+            3,
+            "ON CONFLICT DO UPDATE must not increment row_count"
+        );
+
+        db.execute("INSERT INTO wt (id, v) VALUES ('f', 6) ON CONFLICT (id) DO NOTHING")?;
+        assert_eq!(
+            db.stats().load("wt")?.row_count,
+            4,
+            "ON CONFLICT insert of a new row must increment row_count"
+        );
+
+        db.execute("INSERT INTO wt (id, v) VALUES ('c', 31) ON CONFLICT (id) DO NOTHING")?;
+        assert_eq!(
+            db.stats().load("wt")?.row_count,
+            4,
+            "ON CONFLICT DO NOTHING skip must not increment row_count"
+        );
+
+        db.execute("TRUNCATE TABLE wt")?;
+        assert_eq!(
+            db.stats().load("wt")?.row_count,
+            0,
+            "TRUNCATE must clear live row_count"
+        );
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
