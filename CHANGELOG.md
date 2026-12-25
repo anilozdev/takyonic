@@ -9,12 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `COPY ... TO STDOUT` now reads through the open PostgreSQL session
-  transaction, matching `SELECT` and `COPY FROM STDIN`. Uncommitted inserts
-  in a `BEGIN` block were previously invisible to `COPY TO`.
-- `DELETE`, `TRUNCATE`, and `INSERT ... ON CONFLICT` now keep live
-  `row_count` statistics in one WAL commit per statement. `UPDATE` leaves
-  `row_count` unchanged. Field sketches are still rebuilt by `ANALYZE`.
 - UNIQUE indexes now treat NULL as distinct, matching PostgreSQL
   `NULLS DISTINCT`. Several rows may store NULL in a UNIQUE column.
   `INSERT ... ON CONFLICT` matches the named conflict columns only and
@@ -22,8 +16,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - PostgreSQL `SAVEPOINT`, `RELEASE SAVEPOINT`, and `ROLLBACK TO SAVEPOINT`
   now snapshot and restore the session write set. `ROLLBACK TO SAVEPOINT`
   clears an aborted transaction (`25P02`) so later statements can run.
-- Clippy on rustc 1.101 no longer rejects an unnecessary `as_slice` before
-  `strip_prefix` in catalog default loading.
+
+## [1.0.3] - 2026-12-25
+
+### Fixed
+
+- `COPY ... TO STDOUT` now reads through the open PostgreSQL session
+  transaction, matching `SELECT` and `COPY FROM STDIN`. Uncommitted inserts
+  in a `BEGIN` block were previously invisible to `COPY TO`.
+- `DELETE`, `TRUNCATE`, and `INSERT ... ON CONFLICT` now keep live
+  `row_count` statistics in one WAL commit per statement. `UPDATE` leaves
+  `row_count` unchanged. Field sketches are still rebuilt by `ANALYZE`.
+- Catalog default-column scans compile cleanly under rustc 1.101.0
+  `clippy::unnecessary_as_slice`.
+- The group-commit hysteresis test asserts drained coordinator state and
+  one WAL batch per lone commit, with a Windows `fsync` jitter margin on
+  the remaining latency stall check.
 
 ## [1.0.2] - 2026-12-19
 
@@ -300,3 +308,9 @@ crates (`takyonic-core`, `takyonic-storage`, `takyonic-index`, `takyonic-query`,
   checks passed, including handshake, identity, catalog introspection,
   transactions, UPSERT `RETURNING`, `EXPLAIN TIME_BUCKET`, windows, SQLSTATEs
   `25006`/`40001`, and CTE analytics.
+
+[Unreleased]: https://github.com/anilozdev/takyonic/compare/v1.0.3...HEAD
+[1.0.3]: https://github.com/anilozdev/takyonic/compare/v1.0.2...v1.0.3
+[1.0.2]: https://github.com/anilozdev/takyonic/compare/v1.0.1...v1.0.2
+[1.0.1]: https://github.com/anilozdev/takyonic/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/anilozdev/takyonic/releases/tag/v1.0.0

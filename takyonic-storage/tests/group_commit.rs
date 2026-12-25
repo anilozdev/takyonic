@@ -74,9 +74,12 @@ fn hysteresis_keeps_single_thread_latency_low_after_concurrent_load(
         "lone writer should drain the hysteresis streak: {drained:?}"
     );
 
-    // Commit latency varies widely between CI runners and disks, so the bound
-    // is relative to a fresh engine on the same file system whose lone writer
-    // has never seen concurrency (and therefore always takes the fast path).
+    // Hysteresis is a coordinator state machine: after the streak drains, each
+    // lone commit must take the single-writer fast path and flush as its own
+    // batch. Wall-clock latency is only a stall check; hosted Windows runners
+    // can stretch `sync_data` by several milliseconds relative to a fresh
+    // engine measured moments earlier (CI observed 11.5 ms vs a 7.8 ms bound
+    // derived from a 2.9 ms baseline).
     let baseline_dir = temp("hysteresis-baseline")?;
     let baseline = {
         let fresh = StorageEngine::open(&baseline_dir)?;
@@ -89,7 +92,7 @@ fn hysteresis_keeps_single_thread_latency_low_after_concurrent_load(
         started.elapsed().as_secs_f64() / 32.0
     };
     let _ = fs::remove_dir_all(&baseline_dir);
-    let limit = (2.0 * baseline + 0.002).max(0.002);
+    let limit = (4.0 * baseline + 0.010).max(0.015);
 
     let started = Instant::now();
     for index in 0..32_u32 {
@@ -98,15 +101,20 @@ fn hysteresis_keeps_single_thread_latency_low_after_concurrent_load(
         tx.commit()?;
     }
     let average = started.elapsed().as_secs_f64() / 32.0;
+    let cold = engine.group_commit_stats()?;
+    assert_eq!(
+        cold.concurrency_streak, 0,
+        "drained hysteresis must stay on the single-writer fast path: {cold:?}"
+    );
+    assert_eq!(
+        cold.batches,
+        drained.batches + 32,
+        "each lone commit after drain must flush as its own batch: {cold:?}"
+    );
     assert!(
         average < limit,
         "single-writer commit averaged {average:.6}s; expected below {limit:.6}s \
          (fresh-engine baseline {baseline:.6}s)"
-    );
-    let cold = engine.group_commit_stats()?;
-    assert!(
-        cold.batches > hot.batches,
-        "single-writer batches should not coalesce"
     );
     let _ = fs::remove_dir_all(&dir);
     Ok(())
