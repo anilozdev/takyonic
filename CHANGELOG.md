@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DELETE`, `TRUNCATE`, and `INSERT ... ON CONFLICT` now keep live
   `row_count` statistics in one WAL commit per statement. `UPDATE` leaves
   `row_count` unchanged. Field sketches are still rebuilt by `ANALYZE`.
+- Catalog default-column scans compile cleanly under rustc 1.101.0
+  `clippy::unnecessary_as_slice`.
+- The group-commit hysteresis test asserts drained coordinator state and
+  one WAL batch per lone commit, with a Windows `fsync` jitter margin on
+  the remaining latency stall check.
 
 ## [1.0.2] - 2026-12-19
 

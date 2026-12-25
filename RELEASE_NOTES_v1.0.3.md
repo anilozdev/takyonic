@@ -42,10 +42,14 @@ statistics in one WAL commit.
 
 ### Maintenance
 
-No dependency, audit, or workflow change shipped in this patch. On rustc
-1.100.1, `cargo clippy --workspace --all-targets -- -D warnings` was clean,
-`Cargo.lock` contains only the six workspace crates, and the workflows remain
-on `actions/checkout@v7`, `Swatinem/rust-cache@v2`, and
+No dependency, audit, or workflow change shipped in this patch. Catalog
+lookups drop a redundant `Vec::as_slice` so `cargo clippy --workspace
+--all-targets -- -D warnings` stays clean on rustc 1.101.0
+(`clippy::unnecessary_as_slice`). The group-commit hysteresis test now
+asserts drained streak and one-batch-per-commit after concurrent load, and
+keeps a stall bound with a Windows `fsync` jitter margin. `Cargo.lock`
+contains only the six workspace crates, and the workflows remain on
+`actions/checkout@v7`, `Swatinem/rust-cache@v2`, and
 `dtolnay/rust-toolchain@stable`.
 
 ## Guarantees
