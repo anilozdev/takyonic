@@ -189,8 +189,8 @@ COMMIT;                  -- or ROLLBACK
 
 One MVCC transaction stays open per connection until `COMMIT`/`ROLLBACK`;
 `ReadyForQuery` reports `I`, `T`, or `E` (failed transaction, requiring
-`ROLLBACK`). A client that disconnects mid-transaction automatically rolls
-back. `CASE`, `COALESCE`, `NULLIF`, `[NOT] BETWEEN`, `[NOT] IN`, `[NOT]
+`ROLLBACK` or `ROLLBACK TO SAVEPOINT`). A client that disconnects
+mid-transaction automatically rolls back. `CASE`, `COALESCE`, `NULLIF`, `[NOT] BETWEEN`, `[NOT] IN`, `[NOT]
 LIKE`/`ILIKE ... ESCAPE`, `IS [NOT] NULL`, `||`, and scalar functions
 `ABS`, `ROUND`, `FLOOR`, `CEIL`, `LOWER`, `UPPER`, `LENGTH`/`CHAR_LENGTH`,
 `TRIM`, `SUBSTRING` run in projections, filters, joins, and DML. `AND`/`OR`/

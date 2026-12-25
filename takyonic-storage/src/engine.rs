@@ -877,6 +877,7 @@ impl StorageEngine {
             inner: Arc::clone(&self.inner),
             tx,
             writes: Vec::new(),
+            savepoints: Vec::new(),
             finished: false,
         }
     }
@@ -1196,11 +1197,18 @@ impl StorageEngine {
     }
 }
 
+/// Named restore point inside an open [`Transaction`].
+struct Savepoint {
+    name: String,
+    writes: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+}
+
 /// A snapshot-isolated transaction on a [`StorageEngine`].
 pub struct Transaction {
     inner: Arc<EngineInner>,
     tx: TransactionId,
     writes: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    savepoints: Vec<Savepoint>,
     finished: bool,
 }
 
@@ -1357,6 +1365,60 @@ impl Transaction {
         } else {
             self.writes.push((key, Some(value)));
         }
+        Ok(())
+    }
+
+    /// Records a named restore point for the current write set.
+    pub fn savepoint(&mut self, name: impl Into<String>) -> Result<()> {
+        if self.finished {
+            return Err(StorageError::InvalidTransactionState {
+                message: "transaction is already finished".to_owned(),
+            });
+        }
+        self.savepoints.push(Savepoint {
+            name: name.into(),
+            writes: self.writes.clone(),
+        });
+        Ok(())
+    }
+
+    /// Restores the write set to a named savepoint and keeps that savepoint.
+    ///
+    /// Savepoints created after `name` are discarded, matching PostgreSQL
+    /// `ROLLBACK TO SAVEPOINT`.
+    pub fn rollback_to_savepoint(&mut self, name: &str) -> Result<()> {
+        if self.finished {
+            return Err(StorageError::InvalidTransactionState {
+                message: "transaction is already finished".to_owned(),
+            });
+        }
+        let index = self
+            .savepoints
+            .iter()
+            .rposition(|savepoint| savepoint.name == name)
+            .ok_or_else(|| StorageError::InvalidTransactionState {
+                message: format!("savepoint '{name}' does not exist"),
+            })?;
+        self.writes = self.savepoints[index].writes.clone();
+        self.savepoints.truncate(index + 1);
+        Ok(())
+    }
+
+    /// Drops a named savepoint and any savepoints created after it.
+    pub fn release_savepoint(&mut self, name: &str) -> Result<()> {
+        if self.finished {
+            return Err(StorageError::InvalidTransactionState {
+                message: "transaction is already finished".to_owned(),
+            });
+        }
+        let index = self
+            .savepoints
+            .iter()
+            .rposition(|savepoint| savepoint.name == name)
+            .ok_or_else(|| StorageError::InvalidTransactionState {
+                message: format!("savepoint '{name}' does not exist"),
+            })?;
+        self.savepoints.truncate(index);
         Ok(())
     }
 

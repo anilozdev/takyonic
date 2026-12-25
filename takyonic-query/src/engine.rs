@@ -86,18 +86,23 @@ fn target_values(row: &[(String, Value)], target: &[String]) -> Vec<Value> {
 fn find_conflict(
     tx: &takyonic_storage::Transaction,
     table_id: takyonic_core::TableId,
+    columns: &[String],
     targets: &[Value],
 ) -> Result<Option<(Vec<u8>, Vec<u8>)>> {
+    // UNIQUE NULLS DISTINCT: a NULL conflict target never matches a stored row.
+    if targets.iter().any(Value::is_null) {
+        return Ok(None);
+    }
     let prefix = crate::catalog::table_record_prefix(table_id);
     for entry in tx.prefix_scan(&prefix, usize::MAX)? {
         let Some(bytes) = entry.value else { continue };
         let Ok(fields) = crate::row::RowView::new(&bytes).and_then(|view| view.fields()) else {
             continue;
         };
-        let matched = targets.iter().all(|value| {
-            fields
-                .iter()
-                .any(|(_, field)| crate::vm::value_cmp(field, value) == std::cmp::Ordering::Equal)
+        let matched = columns.iter().zip(targets.iter()).all(|(name, value)| {
+            fields.iter().any(|(field, stored)| {
+                field == name && crate::vm::value_cmp(stored, value) == std::cmp::Ordering::Equal
+            })
         });
         if matched {
             return Ok(Some((entry.key, bytes)));
@@ -302,7 +307,7 @@ pub enum SessionCommand {
     Commit,
     /// `ROLLBACK [TRANSACTION|WORK]`.
     Rollback,
-    /// `SAVEPOINT name` — accepted as a no-op for single-snapshot sessions.
+    /// `SAVEPOINT name` — restores the session write set on `ROLLBACK TO`.
     Savepoint {
         /// Savepoint name.
         name: String,
@@ -656,7 +661,7 @@ impl QueryEngine {
             let found = if conflict_target.iter().any(|name| name == "id") {
                 tx.get(&key)?.map(|bytes| (key.clone(), bytes))
             } else {
-                find_conflict(&tx, *table_id, &targets)?
+                find_conflict(&tx, *table_id, conflict_target, &targets)?
             };
             let conflict = found.is_some();
             if conflict {

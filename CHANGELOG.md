@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- UNIQUE indexes now treat NULL as distinct, matching PostgreSQL
+  `NULLS DISTINCT`. Several rows may store NULL in a UNIQUE column.
+  `INSERT ... ON CONFLICT` matches the named conflict columns only and
+  never treats a NULL target as a conflict.
+- PostgreSQL `SAVEPOINT`, `RELEASE SAVEPOINT`, and `ROLLBACK TO SAVEPOINT`
+  now snapshot and restore the session write set. `ROLLBACK TO SAVEPOINT`
+  clears an aborted transaction (`25P02`) so later statements can run.
+
 ## [1.0.3] - 2026-12-25
 
 ### Fixed

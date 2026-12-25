@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use takyonic_core::Value;
-use takyonic_query::QueryEngine;
+use takyonic_query::{QueryEngine, QueryResult};
 
 static DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -32,8 +32,6 @@ fn rows(result: QueryResult) -> Vec<Vec<Value>> {
         other => panic!("expected rows, got {other:?}"),
     }
 }
-
-use takyonic_query::QueryResult;
 
 #[test]
 fn inner_and_left_join_over_user_tables() -> Result<(), Box<dyn Error>> {
@@ -187,6 +185,48 @@ fn on_conflict_do_nothing_and_update() -> Result<(), Box<dyn Error>> {
                         ON CONFLICT (bad_col) DO NOTHING"
         )
         .is_err());
+
+    // Conflict detection must use the named UNIQUE column, not any field
+    // that happens to equal the inserted value. `id = '0'` sorts first, so a
+    // scan that matches any equal field would update the decoy row.
+    db.execute("INSERT INTO users (id, name, age) VALUES ('0', 'decoy', 10)")?;
+    match db.execute(
+        "INSERT INTO users (id, name, age) VALUES ('x', '0', 99) \
+         ON CONFLICT (name) DO NOTHING RETURNING id",
+    )? {
+        QueryResult::Rows { rows, .. } => {
+            assert_eq!(
+                rows,
+                vec![vec![Value::String("x".into())]],
+                "ON CONFLICT (name) must insert when only a different column equals the name"
+            );
+        }
+        other => panic!("expected RETURNING rows, got {other:?}"),
+    }
+    let decoy = rows(db.execute("SELECT name, age FROM users WHERE id = '0'")?);
+    assert_eq!(
+        decoy,
+        vec![vec![Value::String("decoy".into()), Value::Int64(10)]],
+        "row whose id equals the conflict name must stay unchanged"
+    );
+
+    // NULL unique values never conflict, so ON CONFLICT inserts a new row.
+    db.execute("INSERT INTO users (id, name, age) VALUES ('n1', NULL, 1)")?;
+    match db.execute(
+        "INSERT INTO users (id, name, age) VALUES ('n2', NULL, 2) \
+         ON CONFLICT (name) DO NOTHING",
+    )? {
+        QueryResult::Affected(count) => assert_eq!(count, 1),
+        other => panic!("expected affected insert, got {other:?}"),
+    }
+    let null_names = rows(db.execute("SELECT id FROM users WHERE name IS NULL ORDER BY id")?);
+    assert_eq!(
+        null_names,
+        vec![
+            vec![Value::String("n1".into())],
+            vec![Value::String("n2".into())]
+        ]
+    );
     fs::remove_dir_all(&dir)?;
     Ok(())
 }
