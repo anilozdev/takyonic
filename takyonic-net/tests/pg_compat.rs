@@ -371,8 +371,8 @@ fn orm_session_commands_and_typed_oids() -> Result<(), Box<dyn Error>> {
     let mut client = Client::connect(address)?;
 
     let messages = client.simple(
-        "SAVEPOINT \"sp_1\"; ROLLBACK TO SAVEPOINT \"sp_1\"; RELEASE \"sp_1\"; \
-         DEALLOCATE ALL; SHOW transaction isolation level;",
+        "BEGIN; SAVEPOINT \"sp_1\"; ROLLBACK TO SAVEPOINT \"sp_1\"; RELEASE \"sp_1\"; \
+         COMMIT; DEALLOCATE ALL; SHOW transaction isolation level;",
     )?;
     assert_eq!(messages.iter().filter(|m| m.tag == b'Z').count(), 1);
     assert!(messages

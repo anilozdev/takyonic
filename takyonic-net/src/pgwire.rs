@@ -1419,7 +1419,7 @@ fn execute_statement(
         }
     }
     if let Some(command) = db.engine().session_command(sql)? {
-        return match command {
+        let result = match command {
             SessionCommand::Set { name, value, .. } => {
                 session.settings.insert(name.to_ascii_lowercase(), value);
                 Ok(QueryResult::Message("SET".to_owned()))
@@ -1500,19 +1500,44 @@ fn execute_statement(
                 rollback_session(session)?;
                 Ok(QueryResult::Message("ROLLBACK".to_owned()))
             }
-            // Takyonic pins one MVCC snapshot per session, so libpq savepoints
-            // are accepted but do not create nested transaction boundaries.
-            SessionCommand::Savepoint { name } => {
-                Ok(QueryResult::Message(format!("SAVEPOINT {name}")))
-            }
-            SessionCommand::ReleaseSavepoint { name } => {
-                Ok(QueryResult::Message(format!("RELEASE {name}")))
-            }
-            SessionCommand::RollbackToSavepoint { name } => {
-                Ok(QueryResult::Message(format!("ROLLBACK TO {name}")))
-            }
+            SessionCommand::Savepoint { name } => match session.transaction.as_mut() {
+                Some(tx) => tx
+                    .savepoint(name.clone())
+                    .map(|_| QueryResult::Message(format!("SAVEPOINT {name}")))
+                    .map_err(|error| NetError::from(QueryError::from(error))),
+                None => Err(NetError::Pg {
+                    message: "SAVEPOINT can only be used in transaction blocks".to_owned(),
+                }),
+            },
+            SessionCommand::ReleaseSavepoint { name } => match session.transaction.as_mut() {
+                Some(tx) => tx
+                    .release_savepoint(&name)
+                    .map(|_| QueryResult::Message(format!("RELEASE {name}")))
+                    .map_err(|error| NetError::from(QueryError::from(error))),
+                None => Err(NetError::Pg {
+                    message: "RELEASE SAVEPOINT can only be used in transaction blocks".to_owned(),
+                }),
+            },
+            SessionCommand::RollbackToSavepoint { name } => match session.transaction.as_mut() {
+                Some(tx) => match tx.rollback_to_savepoint(&name) {
+                    Ok(()) => {
+                        // PostgreSQL clears the aborted state so later statements run.
+                        session.transaction_failed = false;
+                        Ok(QueryResult::Message(format!("ROLLBACK TO {name}")))
+                    }
+                    Err(error) => Err(NetError::from(QueryError::from(error))),
+                },
+                None => Err(NetError::Pg {
+                    message: "ROLLBACK TO SAVEPOINT can only be used in transaction blocks"
+                        .to_owned(),
+                }),
+            },
             SessionCommand::Deallocate => Ok(QueryResult::Message("DEALLOCATE".to_owned())),
         };
+        if result.is_err() && session.transaction.is_some() {
+            session.transaction_failed = true;
+        }
+        return result;
     }
     if session.transaction.is_some()
         && session.read_only

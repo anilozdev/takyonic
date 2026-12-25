@@ -89,6 +89,14 @@ fn unique_index_conflict_and_secondary_scan_explain() -> BoxResult<()> {
         Vec::<String>::new()
     );
 
+    // PostgreSQL UNIQUE allows multiple NULLs (NULLS DISTINCT).
+    db.execute("INSERT INTO users (id, age, city) VALUES ('n1', 1, NULL)")?;
+    db.execute("INSERT INTO users (id, age, city) VALUES ('n2', 2, NULL)")?;
+    assert_eq!(
+        ids(db.execute("SELECT id FROM users WHERE city IS NULL ORDER BY id")?),
+        vec!["n1", "n2"]
+    );
+
     // Index definitions survive a database restart.
     drop(db);
     let reopened = QueryEngine::open(&dir)?;

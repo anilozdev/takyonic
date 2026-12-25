@@ -478,6 +478,9 @@ All index mutations reuse the caller's MVCC `Transaction`, so index entries,
 graph edges, postings, and HNSW nodes commit atomically with the primary row.
 UNIQUE indexes check visible entries for the encoded tuple inside that
 transaction before writing; duplicate tuples from other rows are rejected.
+NULL values are distinct, matching PostgreSQL `NULLS DISTINCT`: any NULL in
+the indexed tuple skips the uniqueness check, so several rows may store NULL
+in a UNIQUE column.
 
 BM25 uses `k1 = 1.2`, `b = 0.75`, `idf = ln(1 + (N - df + 0.5)/(df + 0.5))`, and
 `score = Σ idf * tf*(k1+1) / (tf + k1*(1-b + b*dl/avgdl))`. The analyzer
@@ -709,7 +712,8 @@ of discarding them.
 
 `ON CONFLICT (cols)` validates targets against `id` or a declared UNIQUE
 index. Existing rows are located by primary key or by scanning the table for
-matching target values. `DO NOTHING` skips the row (no affected count, no
+matching values in the named conflict columns. A NULL conflict target never
+matches, so the insert proceeds. `DO NOTHING` skips the row (no affected count, no
 `RETURNING` row). `DO UPDATE SET ... [WHERE ...]` evaluates assignments over
 the existing row plus `EXCLUDED.<col>` values, applies the optional predicate,
 rewrites the row in place, and refreshes secondary/FTS/vector indexes through

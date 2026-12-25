@@ -810,3 +810,53 @@ fn failed_statement_aborts_block_until_commit_or_rollback() -> BoxResult<()> {
     );
     Ok(())
 }
+
+#[test]
+fn rollback_to_savepoint_recovers_failed_block_and_undoes_writes() -> BoxResult<()> {
+    let fixture = Fixture::new()?;
+    fixture.setup("CREATE TABLE saved (id STRING, val INT)")?;
+    fixture.setup("INSERT INTO saved (id, val) VALUES ('keep', 1)")?;
+    let mut client = Client::connect(fixture.address)?;
+
+    assert_ok(&client.simple("BEGIN")?, "BEGIN");
+    assert_ok(
+        &client.simple("INSERT INTO saved (id, val) VALUES ('before', 2)")?,
+        "insert before savepoint",
+    );
+    assert_ok(&client.simple("SAVEPOINT sp_1")?, "SAVEPOINT");
+    assert_ok(
+        &client.simple("INSERT INTO saved (id, val) VALUES ('after', 3)")?,
+        "insert after savepoint",
+    );
+    let failed = client.simple("SELECT * FROM no_such_table")?;
+    assert!(sqlstate(&failed).is_some(), "statement must fail");
+    assert_eq!(status(&failed), Some(b'E'));
+    assert_code(
+        &client.simple("INSERT INTO saved (id, val) VALUES ('blocked', 4)")?,
+        "25P02",
+        "INSERT while aborted",
+    );
+
+    let recovered = client.simple("ROLLBACK TO SAVEPOINT sp_1")?;
+    assert_ok(&recovered, "ROLLBACK TO SAVEPOINT");
+    assert_eq!(status(&recovered), Some(b'T'));
+    assert_eq!(
+        data_rows(&client.simple("SELECT id FROM saved ORDER BY id")?),
+        vec![vec!["before".to_owned()], vec!["keep".to_owned()]],
+        "ROLLBACK TO must undo writes after the savepoint and keep earlier writes"
+    );
+    assert_ok(
+        &client.simple("INSERT INTO saved (id, val) VALUES ('resumed', 5)")?,
+        "INSERT after ROLLBACK TO SAVEPOINT",
+    );
+    assert_ok(&client.simple("COMMIT")?, "COMMIT");
+    assert_eq!(
+        data_rows(&client.simple("SELECT id FROM saved ORDER BY id")?),
+        vec![
+            vec!["before".to_owned()],
+            vec!["keep".to_owned()],
+            vec!["resumed".to_owned()]
+        ]
+    );
+    Ok(())
+}

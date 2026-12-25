@@ -712,7 +712,7 @@ pub enum StatementKind {
         /// Fully parsed, owned COPY description.
         spec: CopySpec,
     },
-    /// `SAVEPOINT name` (no-op for Takyonic's single-snapshot sessions).
+    /// `SAVEPOINT name` (restores the session write set on `ROLLBACK TO`).
     Savepoint {
         /// Savepoint name.
         name: String,

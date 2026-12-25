@@ -419,7 +419,10 @@ impl SecondaryIndex {
     /// Inserts or replaces one index entry, atomically enforcing UNIQUE.
     pub fn put(&self, tx: &mut Transaction, tuple: &[Value], record_key: &[u8]) -> Result<()> {
         let encoded = encode_key(tuple)?;
-        if self.meta.unique {
+        // PostgreSQL UNIQUE defaults to NULLS DISTINCT: a NULL in any indexed
+        // column means the tuple does not collide with another row.
+        let tuple_has_null = tuple.iter().any(Value::is_null);
+        if self.meta.unique && !tuple_has_null {
             let prefix = self.tuple_prefix(tuple)?;
             for entry in tx.prefix_scan(&prefix, usize::MAX)? {
                 if entry.value.as_deref() != Some(record_key) {
@@ -639,6 +642,12 @@ mod tests {
                 b"c",
             );
             assert!(matches!(duplicate, Err(IndexError::UniqueConflict { .. })));
+            // PostgreSQL UNIQUE treats NULL as distinct, including a NULL in
+            // any composite component.
+            index.put(&mut tx, &[Value::Null, Value::String("ZZ".into())], b"n1")?;
+            index.put(&mut tx, &[Value::Null, Value::String("ZZ".into())], b"n2")?;
+            index.put(&mut tx, &[Value::Int64(50), Value::Null], b"n3")?;
+            index.put(&mut tx, &[Value::Int64(50), Value::Null], b"n4")?;
             tx.commit()?;
         }
         let tx = engine.begin_read_only();
