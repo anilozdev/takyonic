@@ -1,6 +1,6 @@
 # Takyonic v1.0.3 — Release Notes
 
-**Release date:** 2026-12-23 · **Git tag:** `v1.0.3`
+**Release date:** 2026-12-25 · **Git tag:** `v1.0.3`
 
 Patch release on v1.0.2. The on-disk WAL, SSTable, snapshot, and
 `obsolete-files` formats are unchanged. No third-party dependency was added.
