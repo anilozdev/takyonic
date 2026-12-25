@@ -550,7 +550,6 @@ impl Catalog {
             let column = String::from_utf8_lossy(
                 entry
                     .key
-                    .as_slice()
                     .strip_prefix(prefix.as_slice())
                     .unwrap_or(&entry.key),
             )
