@@ -96,6 +96,10 @@ pub enum TokenKind {
     Inner,
     /// `LEFT`
     Left,
+    /// `RIGHT`
+    Right,
+    /// `FULL` (of `FULL [OUTER] JOIN`).
+    Full,
     /// `OUTER`
     Outer,
     /// `WITH`
@@ -390,6 +394,8 @@ impl TokenKind {
             "JOIN" => Self::Join,
             "INNER" => Self::Inner,
             "LEFT" => Self::Left,
+            "RIGHT" => Self::Right,
+            "FULL" => Self::Full,
             "OUTER" => Self::Outer,
             "WITH" => Self::With,
             "CONFLICT" => Self::Conflict,

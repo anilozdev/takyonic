@@ -116,6 +116,29 @@ impl IndexRuntime {
             .invalidate(self.fts_cache.epoch().saturating_add(1));
     }
 
+    /// Declared column names for the table whose record-key prefix is `prefix`.
+    pub(crate) fn columns_for_prefix(&self, prefix: &[u8]) -> Vec<String> {
+        let Some(id_bytes) = prefix.get(..4) else {
+            return Vec::new();
+        };
+        let table_id = TableId::new(u32::from_be_bytes([
+            id_bytes[0],
+            id_bytes[1],
+            id_bytes[2],
+            id_bytes[3],
+        ]));
+        self.catalog
+            .list()
+            .ok()
+            .and_then(|tables| {
+                tables
+                    .into_iter()
+                    .find(|table| table.id == table_id)
+                    .map(|table| table.fields.into_iter().map(|field| field.name).collect())
+            })
+            .unwrap_or_default()
+    }
+
     fn definitions(&self, table_id: TableId) -> Result<Vec<IndexDefinition>> {
         Ok(self
             .catalog

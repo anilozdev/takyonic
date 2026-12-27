@@ -690,12 +690,16 @@ tags are `INSERT 0 n` / `UPDATE n` / `DELETE n`.
 
 #### Relational joins, CTEs, and UPSERT
 
-`ScanPlan::Join` materialises chained `INNER`/`LEFT [OUTER] JOIN` clauses into
-one row stream. Both inputs are scanned (persisted tables, `VirtualRows`
-catalogs, or CTEs) and materialised into named rows; equi-join conjunctions use
-a hash table over canonical `Value` keys, non-equi `ON` expressions use a
-nested loop, and `NULL` keys never match. `LEFT JOIN` emits unmatched left rows
-with every right column set to `Value::Null`. Joined rows carry qualified
+`ScanPlan::Join` materialises chained `INNER`/`LEFT [OUTER]`/`RIGHT [OUTER]`/
+`FULL [OUTER] JOIN` clauses into one row stream. Both inputs are scanned
+(persisted tables, `VirtualRows` catalogs, or CTEs) and materialised into named
+rows; equi-join conjunctions use a hash table over canonical `Value` keys,
+non-equi `ON` expressions use a nested loop, and `NULL` keys never match.
+`LEFT JOIN` emits unmatched left rows with every right column set to
+`Value::Null`. `RIGHT JOIN` emits unmatched right rows with every left column
+set to `Value::Null`. `FULL OUTER JOIN` keeps unmatched rows from both sides.
+Empty inputs recover declared column names from the catalog so padding still
+qualifies `alias.column`. Joined rows carry qualified
 columns (`alias.column`) on collisions, and `read_field` resolves two-segment
 paths against those names, so `c.relname` and `EXCLUDED.hits` work in
 projections, `ON`, `WHERE`, `GROUP BY`, `ORDER BY`, and `OVER`. Ambiguous
@@ -834,7 +838,7 @@ balance conservation with no negative balances.
 
 #### Wave 4: exhaustive corpus and vectorized/row parity
 
-The `.slt` corpus now contains ten files and **522 assertions per wire mode**
+The `.slt` corpus now contains ten files and **524 assertions per wire mode**
 (1,044 Simple + Extended replays). `07_*` exercises 3VL truth tables, nested
 `CASE`/`COALESCE`/`NULLIF`/`BETWEEN`/`IN`/`LIKE`, casts, `i64::MIN/MAX`, empty-
 table aggregates and structured error cases. `08_*` covers chained/self/non-
@@ -1461,7 +1465,7 @@ and arithmetic, three-valued predicates, joins/aggregates/HAVING/windows/CTEs,
 transactions/DML/UPSERT/RETURNING/TRUNCATE, plus Wave 2 subqueries, DISTINCT,
 set operations, `ALTER TABLE`, `ORDER BY` ordinals/NULL placement, Wave 3
 transaction modes / `SHOW transaction_isolation`, and Wave 4 boundaries,
-multi-joins, windows and DML stress — 522 assertions per mode, all passing.
+multi-joins, windows and DML stress — 524 assertions per mode, all passing.
 The analytical file is additionally replayed against both executors in both
 wire modes (77 × 4 parity assertions, identical wire rows).
 

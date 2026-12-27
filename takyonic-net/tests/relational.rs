@@ -196,6 +196,15 @@ fn simple_query_join_cte_and_upsert() -> Result<(), Box<dyn Error>> {
         .simple("SELECT u.name, e.value FROM users u LEFT JOIN events e ON u.id = e.user_id")?;
     assert_eq!(left.iter().filter(|m| m.tag == b'D').count(), 2);
 
+    client.simple("INSERT INTO events (id, user_id, value) VALUES ('e3', 'missing', 30)")?;
+    let right = client
+        .simple("SELECT u.name, e.value FROM users u RIGHT JOIN events e ON u.id = e.user_id")?;
+    assert_eq!(right.iter().filter(|m| m.tag == b'D').count(), 3);
+    let full = client.simple(
+        "SELECT u.name, e.value FROM users u FULL OUTER JOIN events e ON u.id = e.user_id",
+    )?;
+    assert_eq!(full.iter().filter(|m| m.tag == b'D').count(), 3);
+
     let cte = client.simple("WITH a AS (SELECT id, name FROM users) SELECT name FROM a")?;
     assert_eq!(cte.iter().filter(|m| m.tag == b'D').count(), 2);
 

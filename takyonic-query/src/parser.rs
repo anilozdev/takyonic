@@ -1463,6 +1463,14 @@ impl<'a> PrattParser<'a> {
                 self.eat(TokenKind::Outer);
                 self.eat(TokenKind::Join);
                 JoinKind::Left
+            } else if self.eat(TokenKind::Right) {
+                self.eat(TokenKind::Outer);
+                self.eat(TokenKind::Join);
+                JoinKind::Right
+            } else if self.eat(TokenKind::Full) {
+                self.eat(TokenKind::Outer);
+                self.eat(TokenKind::Join);
+                JoinKind::Full
             } else {
                 break;
             };
@@ -2499,6 +2507,10 @@ mod tests {
             "ROLLBACK TO SAVEPOINT \"sp_1\"",
             "RELEASE \"sp_1\"",
             "DEALLOCATE ALL",
+            "SELECT u.name, s.points FROM users u RIGHT JOIN scores s ON u.id = s.user_id",
+            "SELECT u.name, s.points FROM users u RIGHT OUTER JOIN scores s ON u.id = s.user_id",
+            "SELECT u.name, s.points FROM users u FULL JOIN scores s ON u.id = s.user_id",
+            "SELECT u.name, s.points FROM users u FULL OUTER JOIN scores s ON u.id = s.user_id",
         ];
         for text in sql {
             let root = PrattParser::new(text, &mut arena)?.parse()?;

@@ -330,3 +330,9 @@ tag points at the tip of `main`.
   smoke check was skipped.
 * [x] Default and `--features simd` build/lint/doc/test verification all exit
   `0`; `cargo tree --workspace` still lists only the six local crates.
+
+### RIGHT and FULL OUTER JOIN
+
+* [x] Parser and AST accept `RIGHT [OUTER] JOIN` and `FULL [OUTER] JOIN` with the same `ON` predicate rules as `INNER`/`LEFT` joins.
+* [x] The VM emits unmatched right rows for `RIGHT JOIN` and unmatched rows from both sides for `FULL OUTER JOIN`, NULL-padding the missing side. Empty inputs recover declared column names so qualified projections still resolve.
+* [x] Unit, PostgreSQL wire, and `.slt` coverage for unmatched right rows, both-sided `FULL` padding, and `RIGHT JOIN` against an empty left table.
