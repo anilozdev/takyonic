@@ -685,13 +685,15 @@ impl Vm {
     ) -> Result<Vec<RowSlot>> {
         let left_rows = self.collect_scan(tx, left)?;
         let right_rows = self.collect_scan(tx, right)?;
-        let right_columns: Vec<String> = right_rows
-            .first()
-            .map_or_else(Vec::new, |row| row.columns.clone());
+        let left_columns = self.side_columns(&left_rows, left);
+        let right_columns = self.side_columns(&right_rows, right);
+        let mut right_matched = vec![false; right_rows.len()];
         let mut rows = Vec::new();
+        let keep_unmatched_left = matches!(kind, JoinKind::Left | JoinKind::Full);
+        let keep_unmatched_right = matches!(kind, JoinKind::Right | JoinKind::Full);
         for left_row in &left_rows {
             let mut matched = false;
-            for right_row in &right_rows {
+            for (right_index, right_row) in right_rows.iter().enumerate() {
                 let (columns, values) =
                     join_columns_values(left_row, right_row, left_alias, right_alias);
                 let keep = match crate::planner::eval_row_expr(on, &columns, &values)? {
@@ -701,6 +703,9 @@ impl Vm {
                 };
                 if keep {
                     matched = true;
+                    if let Some(flag) = right_matched.get_mut(right_index) {
+                        *flag = true;
+                    }
                     rows.push(RowSlot {
                         key: left_row.key.clone(),
                         bytes: Vec::new(),
@@ -709,27 +714,79 @@ impl Vm {
                     });
                 }
             }
-            if !matched && kind == JoinKind::Left {
-                let (columns, values) = join_columns_values(
+            if !matched && keep_unmatched_left {
+                rows.push(padded_join_row(
                     left_row,
-                    &RowSlot {
-                        key: Vec::new(),
-                        bytes: Vec::new(),
-                        columns: right_columns.clone(),
-                        values: vec![Value::Null; right_columns.len()],
-                    },
+                    &null_row(&right_columns),
                     left_alias,
                     right_alias,
-                );
-                rows.push(RowSlot {
-                    key: left_row.key.clone(),
-                    bytes: Vec::new(),
-                    columns,
-                    values,
-                });
+                    left_row.key.clone(),
+                ));
+            }
+        }
+        if keep_unmatched_right {
+            let null_left = null_row(&left_columns);
+            for (right_index, right_row) in right_rows.iter().enumerate() {
+                if right_matched.get(right_index).copied().unwrap_or(false) {
+                    continue;
+                }
+                rows.push(padded_join_row(
+                    &null_left,
+                    right_row,
+                    left_alias,
+                    right_alias,
+                    right_row.key.clone(),
+                ));
             }
         }
         Ok(rows)
+    }
+
+    fn side_columns(&self, rows: &[RowSlot], scan: &crate::planner::ScanPlan) -> Vec<String> {
+        if let Some(row) = rows.first() {
+            return row.columns.clone();
+        }
+        self.scan_columns(scan)
+    }
+
+    fn scan_columns(&self, scan: &crate::planner::ScanPlan) -> Vec<String> {
+        use crate::planner::ScanPlan;
+        match scan {
+            ScanPlan::VirtualRows { columns, .. } => columns.clone(),
+            ScanPlan::Subquery { alias, columns, .. } => columns
+                .iter()
+                .map(|name| {
+                    if name.contains('.') {
+                        name.clone()
+                    } else {
+                        format!("{alias}.{name}")
+                    }
+                })
+                .collect(),
+            ScanPlan::Join {
+                left,
+                right,
+                left_alias,
+                right_alias,
+                columns,
+                ..
+            } => {
+                if !columns.is_empty() {
+                    return columns.clone();
+                }
+                let left_row = null_row(&self.scan_columns(left));
+                let right_row = null_row(&self.scan_columns(right));
+                join_columns_values(&left_row, &right_row, left_alias, right_alias).0
+            }
+            ScanPlan::PrefixScan { prefix }
+            | ScanPlan::FullTableScan { prefix }
+            | ScanPlan::BoundedRangeScan { start: prefix, .. } => self
+                .runtime
+                .as_ref()
+                .map(|runtime| runtime.columns_for_prefix(prefix))
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        }
     }
 
     fn collect_scan(
@@ -1301,6 +1358,31 @@ pub(crate) fn truthy_value(value: &Value) -> bool {
         Value::Float64(number) => *number != 0.0,
         Value::String(text) => !text.is_empty(),
         _ => true,
+    }
+}
+
+fn null_row(columns: &[String]) -> RowSlot {
+    RowSlot {
+        key: Vec::new(),
+        bytes: Vec::new(),
+        columns: columns.to_vec(),
+        values: vec![Value::Null; columns.len()],
+    }
+}
+
+fn padded_join_row(
+    left: &RowSlot,
+    right: &RowSlot,
+    left_alias: &str,
+    right_alias: &str,
+    key: Vec<u8>,
+) -> RowSlot {
+    let (columns, values) = join_columns_values(left, right, left_alias, right_alias);
+    RowSlot {
+        key,
+        bytes: Vec::new(),
+        columns,
+        values,
     }
 }
 

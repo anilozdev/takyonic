@@ -23,6 +23,8 @@ Takyonic workspace `1.0.3` is five crates plus `takyonic-bench` (`publish = fals
 
 - [Embed the engine](https://github.com/anilozdev/takyonic/blob/main/takyonic-net/examples/embed.rs): Open a directory, insert a row, and read it back.
 - [Transaction](https://github.com/anilozdev/takyonic/blob/main/takyonic-net/examples/transaction.rs): Run several statements through `Takyonic::transaction`.
+- [Savepoint](https://github.com/anilozdev/takyonic/blob/main/takyonic-net/examples/savepoint.rs): Snapshot a storage write set with `Transaction::savepoint` and restore it with `rollback_to_savepoint`.
+- [ON CONFLICT](https://github.com/anilozdev/takyonic/blob/main/takyonic-net/examples/on_conflict.rs): UNIQUE `NULLS DISTINCT` inserts and named-column `ON CONFLICT` upserts.
 - [PostgreSQL wire](https://github.com/anilozdev/takyonic/blob/main/takyonic-net/examples/pgwire.rs): Bind `PgServer` and run a simple query over protocol 3.0.
 
 ## Usage
@@ -70,6 +72,73 @@ fn main() -> Result<(), Box<dyn Error>> {
         db.query("SELECT name FROM users WHERE id = 'bob'")
     })?;
     assert_eq!(rows[0].as_str("name"), Some("Bob"));
+    db.close()?;
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+```
+
+### Restore a savepoint
+
+`Transaction::savepoint`, `rollback_to_savepoint`, and `release_savepoint` snapshot and restore the uncommitted write set. PostgreSQL sessions expose the same behaviour as `SAVEPOINT`, `ROLLBACK TO SAVEPOINT`, and `RELEASE SAVEPOINT`.
+
+```rust
+//! Rolls a storage transaction back to a named savepoint.
+
+use std::error::Error;
+
+use takyonic_net::Takyonic;
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let dir = std::env::temp_dir().join(format!("takyonic-savepoint-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let db = Takyonic::open(&dir)?;
+    let mut tx = db.engine().storage().begin_read_write();
+    tx.put(b"keep".to_vec(), b"1".to_vec())?;
+    tx.savepoint("sp_1")?;
+    tx.put(b"later".to_vec(), b"2".to_vec())?;
+    tx.rollback_to_savepoint("sp_1")?;
+    assert_eq!(tx.get(b"keep")?, Some(b"1".to_vec()));
+    assert_eq!(tx.get(b"later")?, None);
+    tx.release_savepoint("sp_1")?;
+    tx.commit()?;
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+```
+
+### UNIQUE NULLS DISTINCT and ON CONFLICT
+
+UNIQUE indexes treat NULL as distinct, matching PostgreSQL `NULLS DISTINCT`. `INSERT ... ON CONFLICT (columns)` matches the named conflict columns only and never treats a NULL target as a conflict.
+
+```rust
+//! Inserts UNIQUE NULL values and upserts on a named conflict column.
+
+use std::error::Error;
+
+use takyonic_net::Takyonic;
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let dir = std::env::temp_dir().join(format!("takyonic-on-conflict-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut db = Takyonic::open(&dir)?;
+    db.execute("CREATE TABLE users FLEXIBLE (id STRING, name STRING, hits INT)")?;
+    db.execute("CREATE UNIQUE INDEX ix_name ON users (name)")?;
+    // UNIQUE indexes use PostgreSQL NULLS DISTINCT: several rows may store NULL.
+    db.execute("INSERT INTO users (id, name, hits) VALUES ('a', NULL, 1)")?;
+    db.execute("INSERT INTO users (id, name, hits) VALUES ('b', NULL, 2)")?;
+    db.execute("INSERT INTO users (id, name, hits) VALUES ('c', 'Alice', 3)")?;
+    // ON CONFLICT matches the named columns only. A NULL target never conflicts.
+    db.execute(
+        "INSERT INTO users (id, name, hits) VALUES ('d', NULL, 4) ON CONFLICT (name) DO NOTHING",
+    )?;
+    db.execute(
+        "INSERT INTO users (id, name, hits) VALUES ('e', 'Alice', 9) ON CONFLICT (name) DO UPDATE SET hits = EXCLUDED.hits",
+    )?;
+    let nulls = db.query("SELECT id FROM users WHERE name IS NULL")?;
+    assert_eq!(nulls.len(), 3);
+    let alice = db.query("SELECT hits FROM users WHERE name = 'Alice'")?;
+    assert_eq!(alice[0].as_i64("hits"), Some(9));
     db.close()?;
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())

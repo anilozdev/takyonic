@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `RIGHT [OUTER] JOIN` and `FULL [OUTER] JOIN` keep unmatched right rows
+  (and, for `FULL`, unmatched left rows) with NULL padding on the missing
+  side. Empty inputs recover declared column names so qualified
+  projections still resolve.
+- `llms.txt` documents the public `Transaction` savepoint APIs and UNIQUE
+  `NULLS DISTINCT` / named-column `ON CONFLICT` behaviour, with runnable
+  examples.
+
 ### Fixed
 
 - UNIQUE indexes now treat NULL as distinct, matching PostgreSQL
@@ -16,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - PostgreSQL `SAVEPOINT`, `RELEASE SAVEPOINT`, and `ROLLBACK TO SAVEPOINT`
   now snapshot and restore the session write set. `ROLLBACK TO SAVEPOINT`
   clears an aborted transaction (`25P02`) so later statements can run.
+- Public storage `Transaction` methods `savepoint`,
+  `rollback_to_savepoint`, and `release_savepoint` restore or drop a
+  named write-set snapshot.
 
 ## [1.0.3] - 2026-12-25
 

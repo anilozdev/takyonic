@@ -215,6 +215,9 @@ impl Takyonic {
     ///
     /// # Examples
     #[doc = concat!("\n```rust\n", include_str!("../examples/transaction.rs"), "```\n")]
+    ///
+    /// UNIQUE `NULLS DISTINCT` and named-column `ON CONFLICT`:
+    #[doc = concat!("\n```rust\n", include_str!("../examples/on_conflict.rs"), "```\n")]
     pub fn transaction<T, F>(&self, work: F) -> Result<T>
     where
         F: FnOnce(&Self) -> Result<T>,

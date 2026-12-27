@@ -8,7 +8,7 @@ and deterministic Raft clustering.
 The workspace manifests declare `1.0.3`. The annotated `v1.0.2` tag points
 at the previous release. The annotated `v1.0.0` tag includes the real-client
 compatibility fixes from `d9b3b48`. Waves 1–4 (expressions, subqueries/set
-operations, transaction modes/isolation, and the exhaustive 522-assertion
+operations, transaction modes/isolation, and the exhaustive 524-assertion
 corpus with vectorized-vs-row parity) are complete, and live external clients
 passed: `psql (PostgreSQL) 17.12` Simple Query 15/15 and `psycopg 3.3.9`
 Extended Query 14/14. The untagged `v1.1` work adds pure-`std` SCRAM-SHA-256
@@ -174,7 +174,7 @@ INSERT INTO users (id, name, hits) VALUES ('x', 'Alice', 99)
   WHERE users.hits < 50 RETURNING *;
 ```
 
-`LEFT JOIN` pads unmatched rows with `NULL`; `NULL` join keys never match.
+`LEFT JOIN` pads unmatched left rows with `NULL`, `RIGHT JOIN` pads unmatched right rows, and `FULL OUTER JOIN` keeps unmatched rows from both sides. `NULL` join keys never match.
 
 ### PostgreSQL Wave 1 compatibility
 
@@ -271,7 +271,7 @@ exact balance conservation and no negative balances. The corpus now totals
 
 ### PostgreSQL Wave 4 compatibility and `v1.0.0` readiness
 
-Four further `.slt` files bring the corpus to **522 assertions per wire mode**
+Four further `.slt` files bring the corpus to **524 assertions per wire mode**
 (1,044 total replays): boundary literals and 3VL truth tables; chained/self/non-
 equi joins across tables, CTEs, derived tables and system catalogs; analytic
 windows and `TIME_BUCKET` rollups over 0/1/127/128/129/300 rows (crossing
@@ -287,7 +287,7 @@ wire rows).
 | 1 | Core expressions, 3VL, transactions, DDL guards | ✅ |
 | 2 | Subqueries, `DISTINCT`, set operations, `ALTER TABLE` | ✅ |
 | 3 | `BEGIN` modes, SQLSTATE `40001`/`25006`, Hermitage SI | ✅ |
-| 4 | 522-assertion corpus, vectorized/row parity, `v1.0.0` sign-off | ✅ |
+| 4 | 524-assertion corpus, vectorized/row parity, `v1.0.0` sign-off | ✅ |
 
 Final verification: `cargo check --workspace`, `cargo clippy --workspace
 --all-targets -- -D warnings`, `cargo test --workspace` (**291 passed** by

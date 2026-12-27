@@ -1369,6 +1369,9 @@ impl Transaction {
     }
 
     /// Records a named restore point for the current write set.
+    ///
+    /// # Examples
+    #[doc = concat!("\n```rust\n", include_str!("../examples/savepoint.rs"), "```\n")]
     pub fn savepoint(&mut self, name: impl Into<String>) -> Result<()> {
         if self.finished {
             return Err(StorageError::InvalidTransactionState {

@@ -1,4 +1,4 @@
-//! Relational SQL coverage: INNER/LEFT JOIN, WITH CTEs, and UPSERT.
+//! Relational SQL coverage: INNER/LEFT/RIGHT/FULL JOIN, WITH CTEs, and UPSERT.
 
 use std::error::Error;
 use std::fs;
@@ -66,6 +66,66 @@ fn inner_and_left_join_over_user_tables() -> Result<(), Box<dyn Error>> {
         db.execute("SELECT u.name FROM users u JOIN scores s ON u.id < s.user_id ORDER BY u.name")?,
     );
     assert_eq!(non_equi.len(), 2);
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+#[test]
+fn right_and_full_outer_join_pad_unmatched_rows() -> Result<(), Box<dyn Error>> {
+    let (dir, db) = db()?;
+    db.execute("DELETE FROM scores WHERE id = 's2'")?;
+    db.execute("INSERT INTO scores (id, user_id, points) VALUES ('s4', 'missing', 99)")?;
+
+    let right = rows(db.execute(
+        "SELECT u.name, s.points FROM users u RIGHT JOIN scores s ON u.id = s.user_id ORDER BY s.points",
+    )?);
+    assert_eq!(
+        right.len(),
+        3,
+        "RIGHT JOIN keeps every score row: {right:?}"
+    );
+    assert!(
+        right
+            .iter()
+            .any(|row| row[0] == Value::Null && row[1] == Value::Int64(99)),
+        "unmatched right row must be NULL-padded: {right:?}"
+    );
+    assert!(
+        right
+            .iter()
+            .all(|row| row[0] != Value::String("Bob".into())),
+        "Bob has no remaining score and must not appear in RIGHT JOIN: {right:?}"
+    );
+
+    let full = rows(db.execute(
+        "SELECT u.name, s.points FROM users u FULL OUTER JOIN scores s ON u.id = s.user_id",
+    )?);
+    assert_eq!(
+        full.len(),
+        4,
+        "FULL JOIN keeps unmatched rows from both sides: {full:?}"
+    );
+    assert!(
+        full.iter()
+            .any(|row| row[0] == Value::String("Bob".into()) && row[1] == Value::Null),
+        "unmatched left row must be NULL-padded: {full:?}"
+    );
+    assert!(
+        full.iter()
+            .any(|row| row[0] == Value::Null && row[1] == Value::Int64(99)),
+        "unmatched right row must be NULL-padded: {full:?}"
+    );
+
+    db.execute("DELETE FROM users")?;
+    let empty_left = rows(db.execute(
+        "SELECT u.name, s.points FROM users u RIGHT JOIN scores s ON u.id = s.user_id ORDER BY s.points",
+    )?);
+    assert_eq!(empty_left.len(), 3);
+    assert!(
+        empty_left.iter().all(|row| row[0] == Value::Null),
+        "RIGHT JOIN against an empty left table still emits right rows: {empty_left:?}"
+    );
+
     fs::remove_dir_all(&dir)?;
     Ok(())
 }

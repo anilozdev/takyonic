@@ -11,6 +11,8 @@ fn llms_txt_embeds_the_example_sources() {
     for (name, source) in [
         ("embed.rs", include_str!("../examples/embed.rs")),
         ("transaction.rs", include_str!("../examples/transaction.rs")),
+        ("savepoint.rs", include_str!("../examples/savepoint.rs")),
+        ("on_conflict.rs", include_str!("../examples/on_conflict.rs")),
         ("pgwire.rs", include_str!("../examples/pgwire.rs")),
     ] {
         let source = normalize_newlines(source);

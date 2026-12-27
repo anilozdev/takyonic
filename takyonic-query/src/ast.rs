@@ -539,6 +539,10 @@ pub enum JoinKind {
     Inner,
     /// `LEFT [OUTER] JOIN` — all left rows, NULL-padded right side.
     Left,
+    /// `RIGHT [OUTER] JOIN` — all right rows, NULL-padded left side.
+    Right,
+    /// `FULL [OUTER] JOIN` — unmatched rows from both sides, NULL-padded.
+    Full,
 }
 
 /// One `JOIN` clause attached to a `SELECT` source.
