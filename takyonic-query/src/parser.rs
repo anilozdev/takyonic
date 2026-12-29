@@ -2234,6 +2234,9 @@ impl<'a> PrattParser<'a> {
                         return self.syntax("unknown scalar function");
                     }
                     let args = self.parse_scalar_args()?;
+                    if matches!(name.as_str(), "GREATEST" | "LEAST") && args.is_empty() {
+                        return self.syntax("GREATEST and LEAST require at least one argument");
+                    }
                     return Ok(self.alloc(Expr::Extended(ExtendedExpr::Func { name, args })));
                 }
                 if self.eat(TokenKind::Colon) {
@@ -2271,6 +2274,9 @@ impl<'a> PrattParser<'a> {
                         return self.syntax("unknown function");
                     }
                     let args = self.parse_scalar_args()?;
+                    if matches!(name.as_str(), "GREATEST" | "LEAST") && args.is_empty() {
+                        return self.syntax("GREATEST and LEAST require at least one argument");
+                    }
                     return Ok(self.alloc(Expr::Extended(ExtendedExpr::Func { name, args })));
                 }
                 Ok(self.alloc(Expr::Field { path }))
@@ -2345,6 +2351,8 @@ fn is_scalar_func(name: &str) -> bool {
             | "BTRIM"
             | "SUBSTRING"
             | "SUBSTR"
+            | "GREATEST"
+            | "LEAST"
             // PostgreSQL catalog helper functions used by ORM reflection.
             | "FORMAT_TYPE"
             | "PG_TABLE_IS_VISIBLE"

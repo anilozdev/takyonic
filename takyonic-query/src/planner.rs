@@ -810,6 +810,7 @@ pub fn eval_scalar_func(name: &str, args: &[Value]) -> Result<Value> {
                 .unwrap_or(Value::Null),
             other => other,
         }),
+        "GREATEST" | "LEAST" => eval_greatest_least(name, args),
         "GENERATE_SUBSCRIPTS" => Ok(Value::Int64(1)),
         "CURRENT_SETTING" => Ok(Value::String(match first {
             Value::String(name) if name.eq_ignore_ascii_case("standard_conforming_strings") => {
@@ -825,6 +826,45 @@ pub fn eval_scalar_func(name: &str, args: &[Value]) -> Result<Value> {
             message: format!("unknown scalar function {name}"),
         }),
     }
+}
+
+/// PostgreSQL `GREATEST` / `LEAST`: skip `NULL` arguments and return `NULL`
+/// when every argument is `NULL`. Remaining values must be comparable.
+fn eval_greatest_least(name: &str, args: &[Value]) -> Result<Value> {
+    if args.is_empty() {
+        return Err(QueryError::Semantic {
+            message: format!("{name} requires at least one argument"),
+        });
+    }
+    let pick_greater = name == "GREATEST";
+    let mut best: Option<&Value> = None;
+    for arg in args {
+        if matches!(arg, Value::Null) {
+            continue;
+        }
+        match best {
+            None => best = Some(arg),
+            Some(current) => {
+                let order = crate::vm::compare_values(arg, current).ok_or_else(|| {
+                    QueryError::Semantic {
+                        message: format!("{name} arguments are not comparable"),
+                    }
+                })?;
+                let take = if pick_greater {
+                    order == Ordering::Greater
+                } else {
+                    order == Ordering::Less
+                };
+                if take {
+                    best = Some(arg);
+                }
+            }
+        }
+    }
+    Ok(match best {
+        Some(value) => value.clone(),
+        None => Value::Null,
+    })
 }
 
 /// SQL `LIKE` wildcard matcher (`%` any run, `_` one character) with an

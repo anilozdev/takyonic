@@ -336,3 +336,9 @@ tag points at the tip of `main`.
 * [x] Parser and AST accept `RIGHT [OUTER] JOIN` and `FULL [OUTER] JOIN` with the same `ON` predicate rules as `INNER`/`LEFT` joins.
 * [x] The VM emits unmatched right rows for `RIGHT JOIN` and unmatched rows from both sides for `FULL OUTER JOIN`, NULL-padding the missing side. Empty inputs recover declared column names so qualified projections still resolve.
 * [x] Unit, PostgreSQL wire, and `.slt` coverage for unmatched right rows, both-sided `FULL` padding, and `RIGHT JOIN` against an empty left table.
+
+### GREATEST and LEAST
+
+* [x] Parser accepts `GREATEST(...)` and `LEAST(...)` with at least one argument, including `pg_catalog.` qualification.
+* [x] Evaluation skips `NULL` arguments, returns `NULL` when every argument is `NULL`, and errors when remaining values are not comparable.
+* [x] Unit, PostgreSQL wire, and `.slt` coverage for integers, mixed numeric types, strings, and all-`NULL` inputs.
