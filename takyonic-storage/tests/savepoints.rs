@@ -48,6 +48,18 @@ fn rollback_to_savepoint_restores_the_write_set() -> BoxResult<()> {
 }
 
 #[test]
+fn storage_savepoint_example_uses_a_unique_target_name() {
+    let example = include_str!("../examples/storage_savepoint.rs");
+    assert!(example.contains("tx.savepoint(\"sp_1\")"));
+    assert!(
+        !std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("examples/savepoint.rs")
+            .exists(),
+        "takyonic-storage example target must not reuse the takyonic-net savepoint name"
+    );
+}
+
+#[test]
 fn unknown_savepoint_is_rejected() -> BoxResult<()> {
     let dir = temp()?;
     let engine = StorageEngine::open(&dir)?;
