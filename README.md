@@ -5,7 +5,7 @@ zone-map SSTables, TQL with a cost-based optimizer and bytecode VM, unified
 secondary/graph/HNSW/BM25 indexes, embedded + TCP + PostgreSQL wire access,
 and deterministic Raft clustering.
 
-The workspace manifests declare `1.0.3`. The annotated `v1.0.2` tag points
+The workspace manifests declare `1.1.0`. The annotated `v1.0.3` tag points
 at the previous release. The annotated `v1.0.0` tag includes the real-client
 compatibility fixes from `d9b3b48`. Waves 1–4 (expressions, subqueries/set
 operations, transaction modes/isolation, and the exhaustive 524-assertion
@@ -13,9 +13,13 @@ corpus with vectorized-vs-row parity) are complete, and live external clients
 passed: `psql (PostgreSQL) 17.12` Simple Query 15/15 and `psycopg 3.3.9`
 Extended Query 14/14. The untagged `v1.1` work adds pure-`std` SCRAM-SHA-256
 authentication and PostgreSQL v3 `COPY FROM STDIN` / `COPY TO STDOUT`
-streaming. Final verification of `1.0.0` was **291 passed** by default and
-**292 passed** with `--features simd`. See [`ROADMAP.md`](ROADMAP.md),
+streaming. `1.1.0` adds `RIGHT`/`FULL OUTER JOIN`, UNIQUE `NULLS DISTINCT`
+with named-column `ON CONFLICT` matching, and public `Transaction` savepoint
+APIs plus PostgreSQL `SAVEPOINT` / `RELEASE SAVEPOINT` /
+`ROLLBACK TO SAVEPOINT`. Final verification of `1.0.0` was **291 passed** by
+default and **292 passed** with `--features simd`. See [`ROADMAP.md`](ROADMAP.md),
 [`CHANGELOG.md`](CHANGELOG.md),
+[`RELEASE_NOTES_v1.1.0.md`](RELEASE_NOTES_v1.1.0.md),
 [`RELEASE_NOTES_v1.0.3.md`](RELEASE_NOTES_v1.0.3.md),
 [`RELEASE_NOTES_v1.0.2.md`](RELEASE_NOTES_v1.0.2.md),
 [`RELEASE_NOTES_v1.0.1.md`](RELEASE_NOTES_v1.0.1.md) and
@@ -78,6 +82,8 @@ db.close()?;
 first-class TQL parameter expressions; `QueryEngine::execute_with_params` and
 `describe` expose the same binder directly. `Takyonic::transaction` runs a
 closure as one logical unit; `flush` and `compact` control durability.
+Storage `Transaction` methods `savepoint`, `rollback_to_savepoint`, and
+`release_savepoint` snapshot and restore the uncommitted write set.
 
 ## Server and REPL
 
@@ -93,8 +99,8 @@ runs one statement and exits. Standard PostgreSQL drivers can connect to the
 `--pg-listen` port (protocol 3.0); the binary TCP port uses the framed `TKYN`
 protocol implemented by `TcpClient`.
 
-Both binaries support `-V` / `--version` (printing `takyonic 1.0.3` and
-`takyonic-bench 1.0.3`) and `-h` / `--help`. The server CLI documents
+Both binaries support `-V` / `--version` (printing `takyonic 1.1.0` and
+`takyonic-bench 1.1.0`) and `-h` / `--help`. The server CLI documents
 `--data-dir`, `--listen`, `--pg-listen`, `--exec`, `--backup`, `--restore`,
 `--auth`, `--password`, `--password-env`, `--version`, and `--help` with
 examples; the benchmark CLI documents `--filter`,
@@ -128,7 +134,7 @@ SELECT id FROM public.users;
 `pg_class` uses stable OIDs for tables (`relkind='r'`) and indexes (`'i'`).
 Postfix casts (`expr::int4`, `::int8`, `::float8`, `::bool`, `::numeric`,
 `::timestamp`, `::text`, `::regclass`, `::regtype`) work in any expression.
-Handshake functions `version()` (reports `PostgreSQL 16.0 (Takyonic 1.0.3)`),
+Handshake functions `version()` (reports `PostgreSQL 16.0 (Takyonic 1.1.0)`),
 `current_database()`, `current_schema()`, and `current_user()` execute without
 `FROM`, so driver version sniffing succeeds. `SET SESSION/LOCAL`, `SET NAMES`,
 and `SHOW` are supported with per-connection overrides in the wire session.
@@ -155,10 +161,14 @@ DML supports `RETURNING` (`*`, column lists, aliases, and computed expressions):
 `INSERT 0 n` / `UPDATE n` / `DELETE n` tags.
 
 Relational SQL is supported over both persisted tables and virtual catalogs:
-chained `INNER JOIN` / `LEFT [OUTER] JOIN` with `ON` predicates, table aliases
+chained `INNER JOIN` / `LEFT [OUTER] JOIN` / `RIGHT [OUTER] JOIN` /
+`FULL [OUTER] JOIN` with `ON` predicates, table aliases
 and qualified columns (`c.relname`, `n.nspname`), `WITH` CTEs (including chained
 CTEs and CTE-to-table joins), and `INSERT ... ON CONFLICT (...) DO NOTHING |
-DO UPDATE SET ... [WHERE ...]` with `EXCLUDED.*` and `RETURNING`. `GROUP BY`
+DO UPDATE SET ... [WHERE ...]` with `EXCLUDED.*` and `RETURNING`. UNIQUE
+indexes treat NULL as distinct (`NULLS DISTINCT`). `ON CONFLICT (columns)`
+matches the named conflict columns only and never treats a NULL target as a
+conflict. `GROUP BY`
 and `HAVING` also execute over CTEs, derived tables and virtual catalog scans.
 Window `PARTITION BY` / `ORDER BY` keys that are absent from the SELECT list
 are decoded as hidden columns and removed by `Op::ProjectOutput` before
@@ -189,7 +199,10 @@ COMMIT;                  -- or ROLLBACK
 
 One MVCC transaction stays open per connection until `COMMIT`/`ROLLBACK`;
 `ReadyForQuery` reports `I`, `T`, or `E` (failed transaction, requiring
-`ROLLBACK` or `ROLLBACK TO SAVEPOINT`). A client that disconnects
+`ROLLBACK` or `ROLLBACK TO SAVEPOINT`). `SAVEPOINT`, `RELEASE SAVEPOINT`,
+and `ROLLBACK TO SAVEPOINT` snapshot and restore the session write set;
+`ROLLBACK TO SAVEPOINT` also clears SQLSTATE `25P02` so later statements
+can run. A client that disconnects
 mid-transaction automatically rolls back. `CASE`, `COALESCE`, `NULLIF`, `[NOT] BETWEEN`, `[NOT] IN`, `[NOT]
 LIKE`/`ILIKE ... ESCAPE`, `IS [NOT] NULL`, `||`, and scalar functions
 `ABS`, `ROUND`, `FLOOR`, `CEIL`, `LOWER`, `UPPER`, `LENGTH`/`CHAR_LENGTH`,

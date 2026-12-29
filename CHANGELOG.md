@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-29
+
 ### Added
 
 - `RIGHT [OUTER] JOIN` and `FULL [OUTER] JOIN` keep unmatched right rows
@@ -29,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Public storage `Transaction` methods `savepoint`,
   `rollback_to_savepoint`, and `release_savepoint` restore or drop a
   named write-set snapshot.
+- The `takyonic-storage` savepoint example is named `storage_savepoint` so
+  `cargo build --workspace --all-targets` no longer warns about an output
+  filename collision with the `takyonic-net` `savepoint` example.
 
 ## [1.0.3] - 2026-12-25
 
@@ -322,7 +327,8 @@ crates (`takyonic-core`, `takyonic-storage`, `takyonic-index`, `takyonic-query`,
   transactions, UPSERT `RETURNING`, `EXPLAIN TIME_BUCKET`, windows, SQLSTATEs
   `25006`/`40001`, and CTE analytics.
 
-[Unreleased]: https://github.com/anilozdev/takyonic/compare/v1.0.3...HEAD
+[Unreleased]: https://github.com/anilozdev/takyonic/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/anilozdev/takyonic/compare/v1.0.3...v1.1.0
 [1.0.3]: https://github.com/anilozdev/takyonic/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/anilozdev/takyonic/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/anilozdev/takyonic/compare/v1.0.0...v1.0.1
