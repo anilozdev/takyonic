@@ -226,3 +226,35 @@ fn returning_supports_star_aliases_and_computed_values() -> Result<(), Box<dyn E
     fs::remove_dir_all(&dir)?;
     Ok(())
 }
+
+#[test]
+fn greatest_and_least_skip_nulls_and_compare_values() -> Result<(), Box<dyn Error>> {
+    let (dir, db) = db()?;
+    let (_, values) = rows(db.execute("SELECT GREATEST(1, 3, 2), LEAST(1, 3, 2)")?);
+    assert_eq!(values, vec![vec![Value::Int64(3), Value::Int64(1)]]);
+
+    let (_, values) = rows(db.execute("SELECT GREATEST(NULL, 4, NULL)")?);
+    assert_eq!(values, vec![vec![Value::Int64(4)]]);
+
+    let (_, values) = rows(db.execute("SELECT LEAST(NULL, NULL)")?);
+    assert_eq!(values, vec![vec![Value::Null]]);
+
+    let (_, values) = rows(db.execute("SELECT pg_catalog.greatest('a', 'c', 'b')")?);
+    assert_eq!(values, vec![vec![Value::String("c".into())]]);
+
+    let (_, values) = rows(db.execute("SELECT GREATEST(1, 2.5)")?);
+    assert_eq!(values, vec![vec![Value::Float64(2.5)]]);
+
+    let err = db
+        .execute("SELECT GREATEST()")
+        .expect_err("GREATEST requires at least one argument");
+    assert!(err.to_string().contains("at least one argument"));
+
+    let err = db
+        .execute("SELECT GREATEST(1, 'a')")
+        .expect_err("incomparable GREATEST arguments");
+    assert!(err.to_string().contains("not comparable"));
+
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}

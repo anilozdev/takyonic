@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `GREATEST` and `LEAST` return the maximum or minimum of their arguments,
+  skipping `NULL`s and returning `NULL` when every argument is `NULL`.
+
 ## [1.1.0] - 2026-12-29
 
 ### Added

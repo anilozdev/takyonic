@@ -173,6 +173,25 @@ fn assert_data_rows(messages: &[Message], expected: usize) {
     assert_eq!(messages.iter().filter(|m| m.tag == b'D').count(), expected);
 }
 
+fn data_row_text(message: &Message) -> String {
+    // DataRow: int16 field count, then int32 length + bytes per field.
+    if message.body.len() < 6 {
+        return String::new();
+    }
+    let len = i32::from_be_bytes([
+        message.body[2],
+        message.body[3],
+        message.body[4],
+        message.body[5],
+    ]);
+    if len < 0 {
+        return String::new();
+    }
+    let start = 6;
+    let end = start + len as usize;
+    String::from_utf8_lossy(message.body.get(start..end).unwrap_or(&[])).into_owned()
+}
+
 #[test]
 fn simple_query_compatibility() -> Result<(), Box<dyn Error>> {
     let dir = temp()?;
@@ -225,6 +244,44 @@ fn simple_query_compatibility() -> Result<(), Box<dyn Error>> {
     assert!(messages
         .iter()
         .any(|m| m.tag == b'C' && m.text() == "DELETE 1"));
+
+    drop(client);
+    server.shutdown();
+    server.join()?;
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+#[test]
+fn greatest_and_least_over_simple_query() -> Result<(), Box<dyn Error>> {
+    let dir = temp()?;
+    let db = Takyonic::open(&dir)?;
+    let mut server = PgServer::bind(
+        PgConfig {
+            address: "127.0.0.1:0".into(),
+            timeout: Duration::from_secs(5),
+        },
+        db,
+    )?;
+    let address = server.address()?;
+    server.start()?;
+    let mut client = Client::connect(address)?;
+
+    let messages = client.simple("SELECT GREATEST(1, 3, 2)")?;
+    assert_data_rows(&messages, 1);
+    let row = messages
+        .iter()
+        .find(|m| m.tag == b'D')
+        .ok_or("missing GREATEST data row")?;
+    assert_eq!(data_row_text(row), "3");
+
+    let messages = client.simple("SELECT LEAST(NULL, 8, 2)")?;
+    assert_data_rows(&messages, 1);
+    let row = messages
+        .iter()
+        .find(|m| m.tag == b'D')
+        .ok_or("missing LEAST data row")?;
+    assert_eq!(data_row_text(row), "2");
 
     drop(client);
     server.shutdown();
