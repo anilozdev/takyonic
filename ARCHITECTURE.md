@@ -615,6 +615,7 @@ primary     := NULL | TRUE | FALSE | string | number | $n | ident ('.' ident)*
              | CASE [expr] (WHEN expr THEN expr)+ [ELSE expr] END
              | COALESCE '(' expr (',' expr)* ')' | NULLIF '(' expr ',' expr ')'
              | ABS|ROUND|FLOOR|CEIL|LOWER|UPPER|LENGTH|CHAR_LENGTH|TRIM|SUBSTRING '(' expr (',' expr)* ')'
+             | CONCAT|CONCAT_WS|REPLACE|LEFT|RIGHT|LPAD|RPAD|LTRIM|RTRIM|STRPOS|REVERSE|REPEAT|INITCAP|SPLIT_PART '(' expr (',' expr)* ')'
              | ident ':' ident | COUNT '(' '*' ')' | SUM|AVG|MIN|MAX '(' expr ')'
              | version() | current_database() | current_schema() | CURRENT_USER
              | TIME_BUCKET '(' expr ',' expr [',' expr] ')'
@@ -731,7 +732,10 @@ core binary grammar cannot express: `CASE [operand] WHEN ... THEN ... [ELSE
 ...] END`, `COALESCE`, `NULLIF`, `[NOT] BETWEEN`, `[NOT] IN`, `[NOT]
 LIKE|ILIKE ... ESCAPE`, `IS [NOT] NULL`, and scalar functions (`ABS`, `ROUND`,
 `FLOOR`, `CEIL`, `LOWER`, `UPPER`, `LENGTH`/`CHAR_LENGTH`, `TRIM`,
-`SUBSTRING`). `ExtendedScalar::descriptor()` returns an `ExtendedKind` plus the
+`SUBSTRING`, `GREATEST`/`LEAST`, and the string functions `CONCAT`,
+`CONCAT_WS`, `REPLACE`, `LEFT`/`RIGHT`, `LPAD`/`RPAD`, `LTRIM`/`RTRIM`,
+`STRPOS`, `REVERSE`, `REPEAT`, `INITCAP`, and `SPLIT_PART`).
+`ExtendedScalar::descriptor()` returns an `ExtendedKind` plus the
 ordered child expressions; the compiler lowers each child to a register and
 emits the single `Op::EvalExtended` instruction, while the planner's row path
 (`eval_row_expr`) evaluates the same descriptor directly for `ON`, `DO UPDATE`,

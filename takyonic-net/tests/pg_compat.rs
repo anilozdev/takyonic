@@ -291,6 +291,44 @@ fn greatest_and_least_over_simple_query() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn string_functions_over_simple_query() -> Result<(), Box<dyn Error>> {
+    let dir = temp()?;
+    let db = Takyonic::open(&dir)?;
+    let mut server = PgServer::bind(
+        PgConfig {
+            address: "127.0.0.1:0".into(),
+            timeout: Duration::from_secs(5),
+        },
+        db,
+    )?;
+    let address = server.address()?;
+    server.start()?;
+    let mut client = Client::connect(address)?;
+
+    let messages = client.simple("SELECT CONCAT('a', NULL, 'b')")?;
+    assert_data_rows(&messages, 1);
+    let row = messages
+        .iter()
+        .find(|m| m.tag == b'D')
+        .ok_or("missing CONCAT data row")?;
+    assert_eq!(data_row_text(row), "ab");
+
+    let messages = client.simple("SELECT LEFT('abcdef', 3)")?;
+    assert_data_rows(&messages, 1);
+    let row = messages
+        .iter()
+        .find(|m| m.tag == b'D')
+        .ok_or("missing LEFT data row")?;
+    assert_eq!(data_row_text(row), "abc");
+
+    drop(client);
+    server.shutdown();
+    server.join()?;
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+#[test]
 fn simple_query_supports_semicolon_delimited_statements() -> Result<(), Box<dyn Error>> {
     let dir = temp()?;
     let db = Takyonic::open(&dir)?;

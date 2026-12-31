@@ -342,3 +342,10 @@ tag points at the tip of `main`.
 * [x] Parser accepts `GREATEST(...)` and `LEAST(...)` with at least one argument, including `pg_catalog.` qualification.
 * [x] Evaluation skips `NULL` arguments, returns `NULL` when every argument is `NULL`, and errors when remaining values are not comparable.
 * [x] Unit, PostgreSQL wire, and `.slt` coverage for integers, mixed numeric types, strings, and all-`NULL` inputs.
+
+### PostgreSQL string functions
+
+* [x] Parser accepts `CONCAT`, `CONCAT_WS`, `REPLACE`, `LEFT`, `RIGHT`, `LPAD`, `RPAD`, `LTRIM`, `RTRIM`, `STRPOS`, `REVERSE`, `REPEAT`, `INITCAP`, and `SPLIT_PART`, including `pg_catalog.` qualification and `LEFT`/`RIGHT` as JOIN keywords.
+* [x] `CONCAT` skips `NULL` arguments and returns an empty string when every argument is `NULL`. `CONCAT_WS` returns `NULL` when the separator is `NULL`.
+* [x] `LEFT`/`RIGHT` honour negative lengths; `LPAD`/`RPAD` cycle the fill string and truncate when the target is shorter; `SPLIT_PART` accepts negative field numbers.
+* [x] Unit, PostgreSQL wire, and `.slt` coverage for concatenation, replacement, padding, search, and `LEFT JOIN` remaining unambiguous.
