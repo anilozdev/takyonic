@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `GREATEST` and `LEAST` return the maximum or minimum of their arguments,
   skipping `NULL`s and returning `NULL` when every argument is `NULL`.
+- PostgreSQL string functions `CONCAT`, `CONCAT_WS`, `REPLACE`, `LEFT`,
+  `RIGHT`, `LPAD`, `RPAD`, `LTRIM`, `RTRIM`, `STRPOS`, `REVERSE`, `REPEAT`,
+  `INITCAP`, and `SPLIT_PART`. `CONCAT` skips `NULL`s; `LEFT`/`RIGHT` accept
+  negative lengths; `SPLIT_PART` accepts negative field numbers.
 
 ## [1.1.0] - 2026-12-29
 

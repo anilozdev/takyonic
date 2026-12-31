@@ -811,6 +811,10 @@ pub fn eval_scalar_func(name: &str, args: &[Value]) -> Result<Value> {
             other => other,
         }),
         "GREATEST" | "LEAST" => eval_greatest_least(name, args),
+        "CONCAT" | "CONCAT_WS" | "REPLACE" | "LEFT" | "RIGHT" | "LPAD" | "RPAD" | "LTRIM"
+        | "RTRIM" | "STRPOS" | "REVERSE" | "REPEAT" | "INITCAP" | "SPLIT_PART" => {
+            eval_string_func(name, args)
+        }
         "GENERATE_SUBSCRIPTS" => Ok(Value::Int64(1)),
         "CURRENT_SETTING" => Ok(Value::String(match first {
             Value::String(name) if name.eq_ignore_ascii_case("standard_conforming_strings") => {
@@ -865,6 +869,330 @@ fn eval_greatest_least(name: &str, args: &[Value]) -> Result<Value> {
         Some(value) => value.clone(),
         None => Value::Null,
     })
+}
+
+/// Upper bound on strings produced by padding or repetition, so a hostile
+/// length cannot allocate unbounded memory.
+const MAX_STRING_FUNC_CHARS: usize = 1_048_576;
+
+/// PostgreSQL string functions implemented in pure `std`.
+fn eval_string_func(name: &str, args: &[Value]) -> Result<Value> {
+    match name {
+        "CONCAT" => eval_concat(args),
+        "CONCAT_WS" => eval_concat_ws(args),
+        "REPLACE" => eval_replace(args),
+        "LEFT" | "RIGHT" => eval_left_right(name, args),
+        "LPAD" | "RPAD" => eval_pad(name, args),
+        "LTRIM" | "RTRIM" => eval_side_trim(name, args),
+        "STRPOS" => eval_strpos(args),
+        "REVERSE" => eval_reverse(args),
+        "REPEAT" => eval_repeat(args),
+        "INITCAP" => eval_initcap(args),
+        "SPLIT_PART" => eval_split_part(args),
+        _ => Err(QueryError::Semantic {
+            message: format!("unknown scalar function {name}"),
+        }),
+    }
+}
+
+fn concat_text(value: &Value) -> Option<String> {
+    if value.is_null() {
+        None
+    } else {
+        Some(value_text(value))
+    }
+}
+
+fn require_text_arg(name: &str, value: &Value) -> Result<Option<String>> {
+    match value {
+        Value::Null => Ok(None),
+        Value::String(text) => Ok(Some(text.clone())),
+        _ => Err(QueryError::Semantic {
+            message: format!("{name} requires a string"),
+        }),
+    }
+}
+
+fn require_int_arg(name: &str, value: &Value) -> Result<Option<i64>> {
+    match value {
+        Value::Null => Ok(None),
+        Value::Int64(number) => Ok(Some(*number)),
+        _ => Err(QueryError::Semantic {
+            message: format!("{name} requires an integer"),
+        }),
+    }
+}
+
+fn require_arity(name: &str, args: &[Value], min: usize, max: usize) -> Result<()> {
+    if args.len() < min || args.len() > max {
+        return Err(QueryError::Semantic {
+            message: format!("{name} expected {min} to {max} arguments"),
+        });
+    }
+    Ok(())
+}
+
+fn eval_concat(args: &[Value]) -> Result<Value> {
+    let mut out = String::new();
+    for arg in args {
+        if let Some(text) = concat_text(arg) {
+            out.push_str(&text);
+        }
+    }
+    Ok(Value::String(out))
+}
+
+fn eval_concat_ws(args: &[Value]) -> Result<Value> {
+    if args.is_empty() {
+        return Err(QueryError::Semantic {
+            message: "CONCAT_WS requires a separator".into(),
+        });
+    }
+    let Some(separator) = concat_text(&args[0]) else {
+        return Ok(Value::Null);
+    };
+    let mut parts = Vec::new();
+    for arg in &args[1..] {
+        if let Some(text) = concat_text(arg) {
+            parts.push(text);
+        }
+    }
+    Ok(Value::String(parts.join(&separator)))
+}
+
+fn eval_replace(args: &[Value]) -> Result<Value> {
+    require_arity("REPLACE", args, 3, 3)?;
+    let Some(text) = require_text_arg("REPLACE", &args[0])? else {
+        return Ok(Value::Null);
+    };
+    let Some(from) = require_text_arg("REPLACE", &args[1])? else {
+        return Ok(Value::Null);
+    };
+    let Some(to) = require_text_arg("REPLACE", &args[2])? else {
+        return Ok(Value::Null);
+    };
+    if from.is_empty() {
+        return Ok(Value::String(text));
+    }
+    Ok(Value::String(text.replace(&from, &to)))
+}
+
+fn eval_left_right(name: &str, args: &[Value]) -> Result<Value> {
+    require_arity(name, args, 2, 2)?;
+    let Some(text) = require_text_arg(name, &args[0])? else {
+        return Ok(Value::Null);
+    };
+    let Some(count) = require_int_arg(name, &args[1])? else {
+        return Ok(Value::Null);
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let len = chars.len();
+    let slice = if name == "LEFT" {
+        let taken = if count >= 0 {
+            usize::try_from(count).unwrap_or(usize::MAX).min(len)
+        } else {
+            let drop = count.checked_neg().and_then(|n| usize::try_from(n).ok());
+            match drop {
+                Some(drop) => len.saturating_sub(drop),
+                None => 0,
+            }
+        };
+        &chars[..taken]
+    } else if count >= 0 {
+        let taken = usize::try_from(count).unwrap_or(usize::MAX).min(len);
+        &chars[len.saturating_sub(taken)..]
+    } else {
+        let skip = count
+            .checked_neg()
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(len);
+        &chars[skip.min(len)..]
+    };
+    Ok(Value::String(slice.iter().collect()))
+}
+
+fn eval_pad(name: &str, args: &[Value]) -> Result<Value> {
+    require_arity(name, args, 2, 3)?;
+    let Some(text) = require_text_arg(name, &args[0])? else {
+        return Ok(Value::Null);
+    };
+    let Some(length) = require_int_arg(name, &args[1])? else {
+        return Ok(Value::Null);
+    };
+    let fill = match args.get(2) {
+        Some(value) => match require_text_arg(name, value)? {
+            Some(fill) => fill,
+            None => return Ok(Value::Null),
+        },
+        None => " ".to_owned(),
+    };
+    if length <= 0 {
+        return Ok(Value::String(String::new()));
+    }
+    let target = length as usize;
+    if target > MAX_STRING_FUNC_CHARS {
+        return Err(QueryError::Semantic {
+            message: format!("{name} length exceeds {MAX_STRING_FUNC_CHARS}"),
+        });
+    }
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() >= target {
+        return Ok(Value::String(chars[..target].iter().collect()));
+    }
+    if fill.is_empty() {
+        return Ok(Value::String(text));
+    }
+    let fill_chars: Vec<char> = fill.chars().collect();
+    let mut pad = String::new();
+    let mut padded_len = chars.len();
+    let mut index = 0;
+    while padded_len < target {
+        pad.push(fill_chars[index % fill_chars.len()]);
+        padded_len += 1;
+        index += 1;
+    }
+    let padded = if name == "LPAD" {
+        format!("{pad}{text}")
+    } else {
+        format!("{text}{pad}")
+    };
+    Ok(Value::String(padded))
+}
+
+fn eval_side_trim(name: &str, args: &[Value]) -> Result<Value> {
+    require_arity(name, args, 1, 2)?;
+    let Some(text) = require_text_arg(name, &args[0])? else {
+        return Ok(Value::Null);
+    };
+    let set = match args.get(1) {
+        Some(value) => match require_text_arg(name, value)? {
+            Some(chars) => chars,
+            None => return Ok(Value::Null),
+        },
+        None => " \t\r\n".to_owned(),
+    };
+    let trimmed = if set == " \t\r\n" {
+        if name == "LTRIM" {
+            text.trim_start().to_owned()
+        } else {
+            text.trim_end().to_owned()
+        }
+    } else if name == "LTRIM" {
+        text.trim_start_matches(|c| set.contains(c)).to_owned()
+    } else {
+        text.trim_end_matches(|c| set.contains(c)).to_owned()
+    };
+    Ok(Value::String(trimmed))
+}
+
+fn eval_strpos(args: &[Value]) -> Result<Value> {
+    require_arity("STRPOS", args, 2, 2)?;
+    let Some(haystack) = require_text_arg("STRPOS", &args[0])? else {
+        return Ok(Value::Null);
+    };
+    let Some(needle) = require_text_arg("STRPOS", &args[1])? else {
+        return Ok(Value::Null);
+    };
+    if needle.is_empty() {
+        return Ok(Value::Int64(1));
+    }
+    let mut position = 0_i64;
+    for (index, (byte, _)) in haystack.char_indices().enumerate() {
+        if haystack[byte..].starts_with(&needle) {
+            position = (index as i64) + 1;
+            break;
+        }
+    }
+    Ok(Value::Int64(position))
+}
+
+fn eval_reverse(args: &[Value]) -> Result<Value> {
+    require_arity("REVERSE", args, 1, 1)?;
+    let Some(text) = require_text_arg("REVERSE", &args[0])? else {
+        return Ok(Value::Null);
+    };
+    Ok(Value::String(text.chars().rev().collect()))
+}
+
+fn eval_repeat(args: &[Value]) -> Result<Value> {
+    require_arity("REPEAT", args, 2, 2)?;
+    let Some(text) = require_text_arg("REPEAT", &args[0])? else {
+        return Ok(Value::Null);
+    };
+    let Some(count) = require_int_arg("REPEAT", &args[1])? else {
+        return Ok(Value::Null);
+    };
+    if count <= 0 {
+        return Ok(Value::String(String::new()));
+    }
+    let chars = text.chars().count();
+    let total = chars.saturating_mul(count as usize);
+    if total > MAX_STRING_FUNC_CHARS {
+        return Err(QueryError::Semantic {
+            message: format!("REPEAT length exceeds {MAX_STRING_FUNC_CHARS}"),
+        });
+    }
+    Ok(Value::String(text.repeat(count as usize)))
+}
+
+fn eval_initcap(args: &[Value]) -> Result<Value> {
+    require_arity("INITCAP", args, 1, 1)?;
+    let Some(text) = require_text_arg("INITCAP", &args[0])? else {
+        return Ok(Value::Null);
+    };
+    let mut out = String::new();
+    let mut start_word = true;
+    for character in text.chars() {
+        if character.is_alphanumeric() {
+            if start_word {
+                out.extend(character.to_uppercase());
+                start_word = false;
+            } else {
+                out.extend(character.to_lowercase());
+            }
+        } else {
+            out.push(character);
+            start_word = true;
+        }
+    }
+    Ok(Value::String(out))
+}
+
+fn eval_split_part(args: &[Value]) -> Result<Value> {
+    require_arity("SPLIT_PART", args, 3, 3)?;
+    let Some(text) = require_text_arg("SPLIT_PART", &args[0])? else {
+        return Ok(Value::Null);
+    };
+    let Some(delimiter) = require_text_arg("SPLIT_PART", &args[1])? else {
+        return Ok(Value::Null);
+    };
+    let Some(field) = require_int_arg("SPLIT_PART", &args[2])? else {
+        return Ok(Value::Null);
+    };
+    if field == 0 {
+        return Err(QueryError::Semantic {
+            message: "SPLIT_PART field must not be zero".into(),
+        });
+    }
+    if delimiter.is_empty() {
+        return Ok(Value::String(if field == 1 || field == -1 {
+            text
+        } else {
+            String::new()
+        }));
+    }
+    let parts: Vec<&str> = text.split(&delimiter).collect();
+    let index = if field > 0 {
+        field - 1
+    } else {
+        parts.len() as i64 + field
+    };
+    let value = if index < 0 || index >= parts.len() as i64 {
+        String::new()
+    } else {
+        parts[index as usize].to_owned()
+    };
+    Ok(Value::String(value))
 }
 
 /// SQL `LIKE` wildcard matcher (`%` any run, `_` one character) with an
@@ -3868,5 +4196,102 @@ mod tests {
             ScanPlan::FullTableScan { prefix: vec![1] }.name(),
             "FullTableScan"
         );
+    }
+
+    #[test]
+    fn string_scalar_functions_follow_postgresql_null_rules() -> Result<()> {
+        assert_eq!(
+            eval_scalar_func(
+                "CONCAT",
+                &[
+                    Value::String("a".into()),
+                    Value::Null,
+                    Value::Int64(2),
+                    Value::String("b".into()),
+                ]
+            )?,
+            Value::String("a2b".into())
+        );
+        assert_eq!(
+            eval_scalar_func("CONCAT", &[Value::Null, Value::Null])?,
+            Value::String(String::new())
+        );
+        assert_eq!(
+            eval_scalar_func(
+                "CONCAT_WS",
+                &[
+                    Value::String(",".into()),
+                    Value::String("a".into()),
+                    Value::Null,
+                    Value::String("b".into()),
+                ]
+            )?,
+            Value::String("a,b".into())
+        );
+        assert_eq!(
+            eval_scalar_func("CONCAT_WS", &[Value::Null, Value::String("a".into())])?,
+            Value::Null
+        );
+        assert_eq!(
+            eval_scalar_func(
+                "REPLACE",
+                &[
+                    Value::String("abcabc".into()),
+                    Value::String("bc".into()),
+                    Value::String("X".into()),
+                ]
+            )?,
+            Value::String("aXaX".into())
+        );
+        assert_eq!(
+            eval_scalar_func("LEFT", &[Value::String("abcdef".into()), Value::Int64(2)])?,
+            Value::String("ab".into())
+        );
+        assert_eq!(
+            eval_scalar_func("LEFT", &[Value::String("abcdef".into()), Value::Int64(-2)])?,
+            Value::String("abcd".into())
+        );
+        assert_eq!(
+            eval_scalar_func("RIGHT", &[Value::String("abcdef".into()), Value::Int64(-2)])?,
+            Value::String("cdef".into())
+        );
+        assert_eq!(
+            eval_scalar_func(
+                "LPAD",
+                &[
+                    Value::String("hi".into()),
+                    Value::Int64(5),
+                    Value::String("xy".into()),
+                ]
+            )?,
+            Value::String("xyxhi".into())
+        );
+        assert_eq!(
+            eval_scalar_func(
+                "STRPOS",
+                &[Value::String("Takyon".into()), Value::String("kyo".into()),]
+            )?,
+            Value::Int64(3)
+        );
+        assert_eq!(
+            eval_scalar_func(
+                "SPLIT_PART",
+                &[
+                    Value::String("a,b,c".into()),
+                    Value::String(",".into()),
+                    Value::Int64(-1),
+                ]
+            )?,
+            Value::String("c".into())
+        );
+        assert_eq!(
+            eval_scalar_func("INITCAP", &[Value::String("hello WORLD".into())])?,
+            Value::String("Hello World".into())
+        );
+        assert_eq!(
+            eval_scalar_func("REVERSE", &[Value::String("abc".into())])?,
+            Value::String("cba".into())
+        );
+        Ok(())
     }
 }

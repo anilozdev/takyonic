@@ -258,3 +258,77 @@ fn greatest_and_least_skip_nulls_and_compare_values() -> Result<(), Box<dyn Erro
     fs::remove_dir_all(&dir)?;
     Ok(())
 }
+
+#[test]
+fn string_functions_cover_concat_replace_and_padding() -> Result<(), Box<dyn Error>> {
+    let (dir, db) = db()?;
+    let (_, values) = rows(db.execute("SELECT CONCAT('a', NULL, 2, 'b')")?);
+    assert_eq!(values, vec![vec![Value::String("a2b".into())]]);
+
+    let (_, values) = rows(db.execute("SELECT CONCAT_WS(',', 'a', NULL, 'b')")?);
+    assert_eq!(values, vec![vec![Value::String("a,b".into())]]);
+
+    let (_, values) = rows(db.execute("SELECT REPLACE('abcabc', 'bc', 'X')")?);
+    assert_eq!(values, vec![vec![Value::String("aXaX".into())]]);
+
+    let (_, values) = rows(db.execute("SELECT LEFT('abcdef', 2), RIGHT('abcdef', 2)")?);
+    assert_eq!(
+        values,
+        vec![vec![Value::String("ab".into()), Value::String("ef".into())]]
+    );
+
+    let (_, values) = rows(db.execute("SELECT pg_catalog.left('abcdef', -2)")?);
+    assert_eq!(values, vec![vec![Value::String("abcd".into())]]);
+
+    let (_, values) = rows(db.execute("SELECT LPAD('hi', 5, 'xy'), RPAD('hi', 4)")?);
+    assert_eq!(
+        values,
+        vec![vec![
+            Value::String("xyxhi".into()),
+            Value::String("hi  ".into())
+        ]]
+    );
+
+    let (_, values) = rows(db.execute("SELECT LTRIM('xxhi', 'x'), RTRIM('hixx', 'x')")?);
+    assert_eq!(
+        values,
+        vec![vec![Value::String("hi".into()), Value::String("hi".into())]]
+    );
+
+    let (_, values) = rows(db.execute("SELECT STRPOS('Takyon', 'kyo'), REVERSE('abc')")?);
+    assert_eq!(
+        values,
+        vec![vec![Value::Int64(3), Value::String("cba".into())]]
+    );
+
+    let (_, values) = rows(db.execute("SELECT REPEAT('ab', 3), INITCAP('hello WORLD')")?);
+    assert_eq!(
+        values,
+        vec![vec![
+            Value::String("ababab".into()),
+            Value::String("Hello World".into())
+        ]]
+    );
+
+    let (_, values) = rows(db.execute("SELECT SPLIT_PART('a,b,c', ',', 2)")?);
+    assert_eq!(values, vec![vec![Value::String("b".into())]]);
+
+    let (_, values) = rows(db.execute("SELECT CONCAT(NULL, NULL), REPLACE(NULL, 'a', 'b')")?);
+    assert_eq!(
+        values,
+        vec![vec![Value::String(String::new()), Value::Null]]
+    );
+
+    db.execute("CREATE TABLE edges HYBRID (id STRING NOT NULL, src STRING, dst STRING)")?;
+    db.execute("INSERT INTO edges (id, src, dst) VALUES ('1', 'a', 'b'), ('2', 'b', 'c')")?;
+    let (_, join_rows) = rows(db.execute(
+        "SELECT l.src, r.dst FROM edges l LEFT JOIN edges r ON l.dst = r.src WHERE l.id = '1'",
+    )?);
+    assert_eq!(
+        join_rows,
+        vec![vec![Value::String("a".into()), Value::String("c".into())]]
+    );
+
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}

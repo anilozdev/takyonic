@@ -2214,6 +2214,19 @@ impl<'a> PrattParser<'a> {
                 self.expect_token(TokenKind::RBracket, "expected ']' after vector")?;
                 Ok(self.alloc(Expr::Vector(values)))
             }
+            TokenKind::Left | TokenKind::Right if self.peek_at(1) == TokenKind::LParen => {
+                let name = if token.kind == TokenKind::Left {
+                    "LEFT"
+                } else {
+                    "RIGHT"
+                };
+                self.advance();
+                let args = self.parse_scalar_args()?;
+                Ok(self.alloc(Expr::Extended(ExtendedExpr::Func {
+                    name: name.to_owned(),
+                    args,
+                })))
+            }
             TokenKind::Ident => {
                 let first = token.text.to_owned();
                 // PostgreSQL's `CAST(expr AS type)` form used by ORM catalog
@@ -2261,6 +2274,20 @@ impl<'a> PrattParser<'a> {
                             self.expect_token(TokenKind::RParen, "expected ')' after function")?;
                         }
                         return Ok(self.alloc(Expr::SystemFunc(name.to_owned())));
+                    }
+                    // `LEFT`/`RIGHT` are JOIN keywords, but `pg_catalog.left(...)`
+                    // is still a scalar function call.
+                    if matches!(self.peek(), TokenKind::Left | TokenKind::Right)
+                        && self.peek_at(1) == TokenKind::LParen
+                    {
+                        let name = if self.peek() == TokenKind::Left {
+                            "LEFT"
+                        } else {
+                            "RIGHT"
+                        };
+                        self.advance();
+                        path.push(name.to_owned());
+                        break;
                     }
                     path.push(self.parse_ident("expected field after '.'")?);
                 }
@@ -2353,6 +2380,20 @@ fn is_scalar_func(name: &str) -> bool {
             | "SUBSTR"
             | "GREATEST"
             | "LEAST"
+            | "CONCAT"
+            | "CONCAT_WS"
+            | "REPLACE"
+            | "LEFT"
+            | "RIGHT"
+            | "LPAD"
+            | "RPAD"
+            | "LTRIM"
+            | "RTRIM"
+            | "STRPOS"
+            | "REVERSE"
+            | "REPEAT"
+            | "INITCAP"
+            | "SPLIT_PART"
             // PostgreSQL catalog helper functions used by ORM reflection.
             | "FORMAT_TYPE"
             | "PG_TABLE_IS_VISIBLE"

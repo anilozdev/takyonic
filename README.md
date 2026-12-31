@@ -206,7 +206,9 @@ can run. A client that disconnects
 mid-transaction automatically rolls back. `CASE`, `COALESCE`, `NULLIF`, `[NOT] BETWEEN`, `[NOT] IN`, `[NOT]
 LIKE`/`ILIKE ... ESCAPE`, `IS [NOT] NULL`, `||`, and scalar functions
 `ABS`, `ROUND`, `FLOOR`, `CEIL`, `LOWER`, `UPPER`, `LENGTH`/`CHAR_LENGTH`,
-`TRIM`, `SUBSTRING`, `GREATEST`, and `LEAST` run in projections, filters,
+`TRIM`, `SUBSTRING`, `GREATEST`, `LEAST`, `CONCAT`, `CONCAT_WS`, `REPLACE`,
+`LEFT`/`RIGHT`, `LPAD`/`RPAD`, `LTRIM`/`RTRIM`, `STRPOS`, `REVERSE`,
+`REPEAT`, `INITCAP`, and `SPLIT_PART` run in projections, filters,
 joins, and DML. `AND`/`OR`/
 `NOT` follow SQL three-valued logic, and arithmetic/comparisons propagate
 `NULL`. `HAVING` filters aggregate output; `IF NOT EXISTS` / `IF EXISTS` guard
