@@ -815,6 +815,9 @@ pub fn eval_scalar_func(name: &str, args: &[Value]) -> Result<Value> {
         | "RTRIM" | "STRPOS" | "REVERSE" | "REPEAT" | "INITCAP" | "SPLIT_PART" => {
             eval_string_func(name, args)
         }
+        "MOD" | "DIV" | "POWER" | "POW" | "SQRT" | "CBRT" | "SIGN" | "TRUNC" | "LN" | "LOG"
+        | "LOG10" | "EXP" | "PI" | "DEGREES" | "RADIANS" | "SIN" | "COS" | "TAN" | "ASIN"
+        | "ACOS" | "ATAN" | "ATAN2" => eval_math_func(name, args),
         "GENERATE_SUBSCRIPTS" => Ok(Value::Int64(1)),
         "CURRENT_SETTING" => Ok(Value::String(match first {
             Value::String(name) if name.eq_ignore_ascii_case("standard_conforming_strings") => {
@@ -1193,6 +1196,318 @@ fn eval_split_part(args: &[Value]) -> Result<Value> {
         parts[index as usize].to_owned()
     };
     Ok(Value::String(value))
+}
+
+/// PostgreSQL mathematical functions implemented in pure `std`.
+fn eval_math_func(name: &str, args: &[Value]) -> Result<Value> {
+    match name {
+        "PI" => {
+            require_arity("PI", args, 0, 0)?;
+            Ok(Value::Float64(std::f64::consts::PI))
+        }
+        "MOD" => eval_mod(args),
+        "DIV" => eval_div(args),
+        "POWER" | "POW" => eval_power(name, args),
+        "SQRT" => eval_unary_math(name, args, |value| {
+            if value < 0.0 {
+                Err(domain_error(
+                    "SQRT",
+                    "cannot take square root of a negative number",
+                ))
+            } else {
+                Ok(value.sqrt())
+            }
+        }),
+        "CBRT" => eval_unary_math(name, args, |value| Ok(value.cbrt())),
+        "SIGN" => eval_sign(args),
+        "TRUNC" => eval_trunc(args),
+        "LN" => eval_unary_math(name, args, |value| {
+            if value <= 0.0 {
+                Err(domain_error(
+                    "LN",
+                    "cannot take logarithm of zero or a negative number",
+                ))
+            } else {
+                Ok(value.ln())
+            }
+        }),
+        "LOG10" => eval_unary_math(name, args, |value| {
+            if value <= 0.0 {
+                Err(domain_error(
+                    "LOG10",
+                    "cannot take logarithm of zero or a negative number",
+                ))
+            } else {
+                Ok(value.log10())
+            }
+        }),
+        "LOG" => eval_log(args),
+        "EXP" => eval_unary_math(name, args, |value| Ok(value.exp())),
+        "DEGREES" => eval_unary_math(name, args, |value| Ok(value.to_degrees())),
+        "RADIANS" => eval_unary_math(name, args, |value| Ok(value.to_radians())),
+        "SIN" => eval_unary_math(name, args, |value| Ok(value.sin())),
+        "COS" => eval_unary_math(name, args, |value| Ok(value.cos())),
+        "TAN" => eval_unary_math(name, args, |value| Ok(value.tan())),
+        "ASIN" => eval_unary_math(name, args, |value| {
+            if !(-1.0..=1.0).contains(&value) {
+                Err(domain_error("ASIN", "input is out of range"))
+            } else {
+                Ok(value.asin())
+            }
+        }),
+        "ACOS" => eval_unary_math(name, args, |value| {
+            if !(-1.0..=1.0).contains(&value) {
+                Err(domain_error("ACOS", "input is out of range"))
+            } else {
+                Ok(value.acos())
+            }
+        }),
+        "ATAN" => eval_unary_math(name, args, |value| Ok(value.atan())),
+        "ATAN2" => eval_atan2(args),
+        _ => Err(QueryError::Semantic {
+            message: format!("unknown scalar function {name}"),
+        }),
+    }
+}
+
+fn domain_error(name: &str, detail: &str) -> QueryError {
+    QueryError::Semantic {
+        message: format!("{name}: {detail}"),
+    }
+}
+
+fn math_arg(name: &str, value: &Value) -> Result<Option<f64>> {
+    match value {
+        Value::Null => Ok(None),
+        Value::Int64(number) => Ok(Some(*number as f64)),
+        Value::Float64(number) => Ok(Some(*number)),
+        Value::Decimal(number) => Ok(Some(number.as_f64())),
+        _ => Err(QueryError::Semantic {
+            message: format!("{name} requires a number"),
+        }),
+    }
+}
+
+fn finite_float(name: &str, value: f64) -> Result<Value> {
+    if value.is_finite() {
+        Ok(Value::Float64(value))
+    } else {
+        Err(QueryError::Semantic {
+            message: format!("{name} result is out of range"),
+        })
+    }
+}
+
+fn eval_unary_math(
+    name: &str,
+    args: &[Value],
+    op: impl FnOnce(f64) -> std::result::Result<f64, QueryError>,
+) -> Result<Value> {
+    require_arity(name, args, 1, 1)?;
+    let Some(value) = math_arg(name, &args[0])? else {
+        return Ok(Value::Null);
+    };
+    finite_float(name, op(value)?)
+}
+
+fn eval_mod(args: &[Value]) -> Result<Value> {
+    require_arity("MOD", args, 2, 2)?;
+    if args[0].is_null() || args[1].is_null() {
+        return Ok(Value::Null);
+    }
+    match (&args[0], &args[1]) {
+        (Value::Int64(left), Value::Int64(right)) => {
+            if *right == 0 {
+                return Err(QueryError::Semantic {
+                    message: "modulo by zero".into(),
+                });
+            }
+            left.checked_rem(*right)
+                .map(Value::Int64)
+                .ok_or_else(|| QueryError::Semantic {
+                    message: "integer arithmetic overflow".into(),
+                })
+        }
+        _ => {
+            let Some(left) = math_arg("MOD", &args[0])? else {
+                return Ok(Value::Null);
+            };
+            let Some(right) = math_arg("MOD", &args[1])? else {
+                return Ok(Value::Null);
+            };
+            if right == 0.0 {
+                return Err(QueryError::Semantic {
+                    message: "modulo by zero".into(),
+                });
+            }
+            finite_float("MOD", left % right)
+        }
+    }
+}
+
+fn eval_div(args: &[Value]) -> Result<Value> {
+    require_arity("DIV", args, 2, 2)?;
+    if args[0].is_null() || args[1].is_null() {
+        return Ok(Value::Null);
+    }
+    match (&args[0], &args[1]) {
+        (Value::Int64(left), Value::Int64(right)) => {
+            if *right == 0 {
+                return Err(QueryError::Semantic {
+                    message: "division by zero".into(),
+                });
+            }
+            left.checked_div(*right)
+                .map(Value::Int64)
+                .ok_or_else(|| QueryError::Semantic {
+                    message: "integer arithmetic overflow".into(),
+                })
+        }
+        _ => {
+            let Some(left) = math_arg("DIV", &args[0])? else {
+                return Ok(Value::Null);
+            };
+            let Some(right) = math_arg("DIV", &args[1])? else {
+                return Ok(Value::Null);
+            };
+            if right == 0.0 {
+                return Err(QueryError::Semantic {
+                    message: "division by zero".into(),
+                });
+            }
+            finite_float("DIV", (left / right).trunc())
+        }
+    }
+}
+
+fn eval_power(name: &str, args: &[Value]) -> Result<Value> {
+    require_arity(name, args, 2, 2)?;
+    let Some(base) = math_arg(name, &args[0])? else {
+        return Ok(Value::Null);
+    };
+    let Some(exponent) = math_arg(name, &args[1])? else {
+        return Ok(Value::Null);
+    };
+    if base < 0.0 && exponent.fract() != 0.0 {
+        return Err(domain_error(
+            name,
+            "a negative base cannot be raised to a non-integer power",
+        ));
+    }
+    finite_float(name, base.powf(exponent))
+}
+
+fn eval_sign(args: &[Value]) -> Result<Value> {
+    require_arity("SIGN", args, 1, 1)?;
+    match &args[0] {
+        Value::Null => Ok(Value::Null),
+        Value::Int64(value) => Ok(Value::Int64(value.signum())),
+        Value::Float64(value) => Ok(Value::Float64(sql_sign(*value))),
+        Value::Decimal(value) => Ok(Value::Float64(sql_sign(value.as_f64()))),
+        _ => Err(QueryError::Semantic {
+            message: "SIGN requires a number".into(),
+        }),
+    }
+}
+
+fn sql_sign(value: f64) -> f64 {
+    if value.is_nan() {
+        value
+    } else if value > 0.0 {
+        1.0
+    } else if value < 0.0 {
+        -1.0
+    } else {
+        0.0
+    }
+}
+
+fn eval_trunc(args: &[Value]) -> Result<Value> {
+    require_arity("TRUNC", args, 1, 2)?;
+    if args[0].is_null() {
+        return Ok(Value::Null);
+    }
+    let digits = match args.get(1) {
+        None => 0,
+        Some(Value::Null) => return Ok(Value::Null),
+        Some(Value::Int64(digits)) => *digits,
+        Some(_) => {
+            return Err(QueryError::Semantic {
+                message: "TRUNC scale must be an integer".into(),
+            })
+        }
+    };
+    match &args[0] {
+        Value::Int64(value) if digits >= 0 => Ok(Value::Int64(*value)),
+        Value::Int64(value) => {
+            let truncated = trunc_to_digits(*value as f64, digits);
+            if truncated >= i64::MIN as f64 && truncated <= i64::MAX as f64 {
+                Ok(Value::Int64(truncated as i64))
+            } else {
+                finite_float("TRUNC", truncated)
+            }
+        }
+        other => {
+            let Some(value) = math_arg("TRUNC", other)? else {
+                return Ok(Value::Null);
+            };
+            finite_float("TRUNC", trunc_to_digits(value, digits))
+        }
+    }
+}
+
+fn trunc_to_digits(value: f64, digits: i64) -> f64 {
+    let digits = digits.clamp(-15, 15) as i32;
+    if digits >= 0 {
+        let factor = 10_f64.powi(digits);
+        (value * factor).trunc() / factor
+    } else {
+        let factor = 10_f64.powi(-digits);
+        (value / factor).trunc() * factor
+    }
+}
+
+fn eval_log(args: &[Value]) -> Result<Value> {
+    require_arity("LOG", args, 1, 2)?;
+    if args.len() == 1 {
+        return eval_unary_math("LOG", args, |value| {
+            if value <= 0.0 {
+                Err(domain_error(
+                    "LOG",
+                    "cannot take logarithm of zero or a negative number",
+                ))
+            } else {
+                Ok(value.log10())
+            }
+        });
+    }
+    let Some(base) = math_arg("LOG", &args[0])? else {
+        return Ok(Value::Null);
+    };
+    let Some(value) = math_arg("LOG", &args[1])? else {
+        return Ok(Value::Null);
+    };
+    if base <= 0.0 || base == 1.0 {
+        return Err(domain_error("LOG", "base must be positive and not 1"));
+    }
+    if value <= 0.0 {
+        return Err(domain_error(
+            "LOG",
+            "cannot take logarithm of zero or a negative number",
+        ));
+    }
+    finite_float("LOG", value.log(base))
+}
+
+fn eval_atan2(args: &[Value]) -> Result<Value> {
+    require_arity("ATAN2", args, 2, 2)?;
+    let Some(y) = math_arg("ATAN2", &args[0])? else {
+        return Ok(Value::Null);
+    };
+    let Some(x) = math_arg("ATAN2", &args[1])? else {
+        return Ok(Value::Null);
+    };
+    finite_float("ATAN2", y.atan2(x))
 }
 
 /// SQL `LIKE` wildcard matcher (`%` any run, `_` one character) with an
@@ -4292,6 +4607,56 @@ mod tests {
             eval_scalar_func("REVERSE", &[Value::String("abc".into())])?,
             Value::String("cba".into())
         );
+        Ok(())
+    }
+
+    #[test]
+    fn math_scalar_functions_follow_postgresql_rules() -> Result<()> {
+        assert_eq!(
+            eval_scalar_func("MOD", &[Value::Int64(-7), Value::Int64(3)])?,
+            Value::Int64(-1)
+        );
+        assert_eq!(
+            eval_scalar_func("DIV", &[Value::Int64(-7), Value::Int64(3)])?,
+            Value::Int64(-2)
+        );
+        assert_eq!(
+            eval_scalar_func("POWER", &[Value::Float64(2.0), Value::Float64(3.0)])?,
+            Value::Float64(8.0)
+        );
+        assert_eq!(
+            eval_scalar_func("SQRT", &[Value::Float64(9.0)])?,
+            Value::Float64(3.0)
+        );
+        assert_eq!(
+            eval_scalar_func("SIGN", &[Value::Int64(-4)])?,
+            Value::Int64(-1)
+        );
+        assert_eq!(
+            eval_scalar_func("SIGN", &[Value::Float64(0.0)])?,
+            Value::Float64(0.0)
+        );
+        assert_eq!(
+            eval_scalar_func("TRUNC", &[Value::Float64(42.89), Value::Int64(1)])?,
+            Value::Float64(42.8)
+        );
+        assert_eq!(
+            eval_scalar_func("LOG", &[Value::Float64(100.0)])?,
+            Value::Float64(2.0)
+        );
+        assert_eq!(
+            eval_scalar_func("PI", &[])?,
+            Value::Float64(std::f64::consts::PI)
+        );
+        assert_eq!(
+            eval_scalar_func("SIN", &[Value::Float64(0.0)])?,
+            Value::Float64(0.0)
+        );
+        assert_eq!(eval_scalar_func("SQRT", &[Value::Null])?, Value::Null);
+        assert!(eval_scalar_func("SQRT", &[Value::Float64(-1.0)]).is_err());
+        assert!(eval_scalar_func("MOD", &[Value::Int64(1), Value::Int64(0)]).is_err());
+        assert!(eval_scalar_func("LN", &[Value::Float64(0.0)]).is_err());
+        assert!(eval_scalar_func("PI", &[Value::Int64(1)]).is_err());
         Ok(())
     }
 }

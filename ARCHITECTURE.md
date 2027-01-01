@@ -616,6 +616,7 @@ primary     := NULL | TRUE | FALSE | string | number | $n | ident ('.' ident)*
              | COALESCE '(' expr (',' expr)* ')' | NULLIF '(' expr ',' expr ')'
              | ABS|ROUND|FLOOR|CEIL|LOWER|UPPER|LENGTH|CHAR_LENGTH|TRIM|SUBSTRING '(' expr (',' expr)* ')'
              | CONCAT|CONCAT_WS|REPLACE|LEFT|RIGHT|LPAD|RPAD|LTRIM|RTRIM|STRPOS|REVERSE|REPEAT|INITCAP|SPLIT_PART '(' expr (',' expr)* ')'
+             | MOD|DIV|POWER|POW|SQRT|CBRT|SIGN|TRUNC|LN|LOG|LOG10|EXP|PI|DEGREES|RADIANS|SIN|COS|TAN|ASIN|ACOS|ATAN|ATAN2 '(' expr (',' expr)* ')'
              | ident ':' ident | COUNT '(' '*' ')' | SUM|AVG|MIN|MAX '(' expr ')'
              | version() | current_database() | current_schema() | CURRENT_USER
              | TIME_BUCKET '(' expr ',' expr [',' expr] ')'
@@ -734,7 +735,9 @@ LIKE|ILIKE ... ESCAPE`, `IS [NOT] NULL`, and scalar functions (`ABS`, `ROUND`,
 `FLOOR`, `CEIL`, `LOWER`, `UPPER`, `LENGTH`/`CHAR_LENGTH`, `TRIM`,
 `SUBSTRING`, `GREATEST`/`LEAST`, and the string functions `CONCAT`,
 `CONCAT_WS`, `REPLACE`, `LEFT`/`RIGHT`, `LPAD`/`RPAD`, `LTRIM`/`RTRIM`,
-`STRPOS`, `REVERSE`, `REPEAT`, `INITCAP`, and `SPLIT_PART`).
+`STRPOS`, `REVERSE`, `REPEAT`, `INITCAP`, `SPLIT_PART`, and the
+mathematical functions `MOD`, `DIV`, `POWER`, `SQRT`, `LN`, `LOG`, `PI`,
+and the trigonometric family).
 `ExtendedScalar::descriptor()` returns an `ExtendedKind` plus the
 ordered child expressions; the compiler lowers each child to a register and
 emits the single `Op::EvalExtended` instruction, while the planner's row path

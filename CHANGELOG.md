@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- PostgreSQL mathematical functions `MOD`, `DIV`, `POWER`/`POW`, `SQRT`,
+  `CBRT`, `SIGN`, `TRUNC`, `LN`, `LOG`, `LOG10`, `EXP`, `PI`, `DEGREES`,
+  `RADIANS`, `SIN`, `COS`, `TAN`, `ASIN`, `ACOS`, `ATAN`, and `ATAN2`.
+  `NULL` arguments return `NULL`. `MOD`/`DIV` keep integer results when both
+  arguments are integers. Domain errors cover a negative `SQRT`, a zero
+  `MOD`/`DIV` divisor, non-positive logarithms, and inverse trig inputs
+  outside `[-1, 1]`.
+
 ## [1.2.0] - 2026-12-31
 
 ### Added
