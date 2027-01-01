@@ -2394,6 +2394,28 @@ fn is_scalar_func(name: &str) -> bool {
             | "REPEAT"
             | "INITCAP"
             | "SPLIT_PART"
+            | "MOD"
+            | "DIV"
+            | "POWER"
+            | "POW"
+            | "SQRT"
+            | "CBRT"
+            | "SIGN"
+            | "TRUNC"
+            | "LN"
+            | "LOG"
+            | "LOG10"
+            | "EXP"
+            | "PI"
+            | "DEGREES"
+            | "RADIANS"
+            | "SIN"
+            | "COS"
+            | "TAN"
+            | "ASIN"
+            | "ACOS"
+            | "ATAN"
+            | "ATAN2"
             // PostgreSQL catalog helper functions used by ORM reflection.
             | "FORMAT_TYPE"
             | "PG_TABLE_IS_VISIBLE"
@@ -2560,6 +2582,8 @@ mod tests {
             "SELECT u.name, s.points FROM users u RIGHT OUTER JOIN scores s ON u.id = s.user_id",
             "SELECT u.name, s.points FROM users u FULL JOIN scores s ON u.id = s.user_id",
             "SELECT u.name, s.points FROM users u FULL OUTER JOIN scores s ON u.id = s.user_id",
+            "SELECT MOD(7, 3), SQRT(9), PI(), LOG(2, 8), ATAN2(0, 1)",
+            "SELECT pg_catalog.sqrt(16), pg_catalog.power(2, 3)",
         ];
         for text in sql {
             let root = PrattParser::new(text, &mut arena)?.parse()?;

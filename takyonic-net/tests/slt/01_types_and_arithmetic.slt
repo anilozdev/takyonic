@@ -195,3 +195,73 @@ query T
 SELECT RTRIM('hi  ')
 ----
 hi
+
+query I
+SELECT MOD(7, 3)
+----
+1
+
+query I
+SELECT DIV(-7, 3)
+----
+-2
+
+query I
+SELECT SIGN(-4)
+----
+-1
+
+query R
+SELECT SQRT(9)
+----
+3
+
+query R
+SELECT CBRT(27)
+----
+3
+
+query R
+SELECT POWER(2, 3)
+----
+8
+
+query R
+SELECT LOG(100)
+----
+2
+
+query R
+SELECT LOG10(1000)
+----
+3
+
+query R
+SELECT TRUNC(42.89, 1)
+----
+42.8
+
+query R
+SELECT SIN(0)
+----
+0
+
+query R
+SELECT COS(0)
+----
+1
+
+query R
+SELECT ROUND(PI(), 5)
+----
+3.14159
+
+query R
+SELECT SQRT(NULL)
+----
+NULL
+
+query R
+SELECT DEGREES(PI())
+----
+180

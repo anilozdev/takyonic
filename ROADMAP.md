@@ -349,3 +349,10 @@ tag points at the tip of `main`.
 * [x] `CONCAT` skips `NULL` arguments and returns an empty string when every argument is `NULL`. `CONCAT_WS` returns `NULL` when the separator is `NULL`.
 * [x] `LEFT`/`RIGHT` honour negative lengths; `LPAD`/`RPAD` cycle the fill string and truncate when the target is shorter; `SPLIT_PART` accepts negative field numbers.
 * [x] Unit, PostgreSQL wire, and `.slt` coverage for concatenation, replacement, padding, search, and `LEFT JOIN` remaining unambiguous.
+
+### PostgreSQL mathematical functions
+
+* [x] Parser accepts `MOD`, `DIV`, `POWER`/`POW`, `SQRT`, `CBRT`, `SIGN`, `TRUNC`, `LN`, `LOG`, `LOG10`, `EXP`, `PI`, `DEGREES`, `RADIANS`, `SIN`, `COS`, `TAN`, `ASIN`, `ACOS`, `ATAN`, and `ATAN2`, including `pg_catalog.` qualification.
+* [x] `NULL` arguments return `NULL`. Integer `MOD`/`DIV` keep integer results. `LOG(x)` is base 10 and `LOG(b, x)` is base `b`. `TRUNC(x, n)` truncates toward zero.
+* [x] Domain errors reject a negative `SQRT`, a zero `MOD`/`DIV` divisor, non-positive logarithms, and inverse-trig inputs outside `[-1, 1]`.
+* [x] Unit, PostgreSQL wire, and `.slt` coverage for remainder, roots, logarithms, truncation, `PI`, and trigonometric identities.

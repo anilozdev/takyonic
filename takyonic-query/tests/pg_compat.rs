@@ -332,3 +332,86 @@ fn string_functions_cover_concat_replace_and_padding() -> Result<(), Box<dyn Err
     fs::remove_dir_all(&dir)?;
     Ok(())
 }
+
+#[test]
+fn math_functions_cover_mod_sqrt_log_and_trig() -> Result<(), Box<dyn Error>> {
+    let (dir, db) = db()?;
+    let (_, values) = rows(db.execute("SELECT MOD(7, 3), DIV(7, 3), SIGN(-4)")?);
+    assert_eq!(
+        values,
+        vec![vec![Value::Int64(1), Value::Int64(2), Value::Int64(-1)]]
+    );
+
+    let (_, values) = rows(db.execute("SELECT SQRT(9), CBRT(8), POWER(2, 3)")?);
+    match values.first().map(Vec::as_slice) {
+        Some([Value::Float64(sqrt), Value::Float64(cbrt), Value::Float64(power)]) => {
+            assert!((sqrt - 3.0).abs() < 1e-12);
+            assert!((cbrt - 2.0).abs() < 1e-12);
+            assert!((power - 8.0).abs() < 1e-12);
+        }
+        other => panic!("expected root/power results, got {other:?}"),
+    }
+
+    let (_, values) = rows(db.execute("SELECT LN(EXP(1)), LOG(100), LOG(2, 8), LOG10(1000)")?);
+    let row = values.first().ok_or("missing math row")?;
+    match row.as_slice() {
+        [Value::Float64(ln), Value::Float64(log), Value::Float64(log2), Value::Float64(log10)] => {
+            assert!((ln - 1.0).abs() < 1e-12);
+            assert!((log - 2.0).abs() < 1e-12);
+            assert!((log2 - 3.0).abs() < 1e-12);
+            assert!((log10 - 3.0).abs() < 1e-12);
+        }
+        other => panic!("expected float math results, got {other:?}"),
+    }
+
+    let (_, values) = rows(db.execute("SELECT TRUNC(42.89, 1), DEGREES(PI()), RADIANS(180)")?);
+    let row = values.first().ok_or("missing trunc/trig row")?;
+    match row.as_slice() {
+        [Value::Float64(trunc), Value::Float64(degrees), Value::Float64(radians)] => {
+            assert!((trunc - 42.8).abs() < 1e-12);
+            assert!((degrees - 180.0).abs() < 1e-12);
+            assert!((radians - std::f64::consts::PI).abs() < 1e-12);
+        }
+        other => panic!("expected trunc/trig results, got {other:?}"),
+    }
+
+    let (_, values) = rows(db.execute(
+        "SELECT SIN(0), COS(0), TAN(0), ASIN(0), ACOS(1), ATAN(0), ATAN2(0, 1), pg_catalog.sqrt(16)",
+    )?);
+    let row = values.first().ok_or("missing trig row")?;
+    match row.as_slice() {
+        [Value::Float64(sin), Value::Float64(cos), Value::Float64(tan), Value::Float64(asin), Value::Float64(acos), Value::Float64(atan), Value::Float64(atan2), Value::Float64(sqrt)] =>
+        {
+            assert_eq!(*sin, 0.0);
+            assert_eq!(*cos, 1.0);
+            assert_eq!(*tan, 0.0);
+            assert_eq!(*asin, 0.0);
+            assert_eq!(*acos, 0.0);
+            assert_eq!(*atan, 0.0);
+            assert_eq!(*atan2, 0.0);
+            assert_eq!(*sqrt, 4.0);
+        }
+        other => panic!("expected trig results, got {other:?}"),
+    }
+
+    let (_, values) = rows(db.execute("SELECT MOD(NULL, 3), SQRT(NULL), PI()")?);
+    match values.first().map(Vec::as_slice) {
+        Some([Value::Null, Value::Null, Value::Float64(pi)]) => {
+            assert!((pi - std::f64::consts::PI).abs() < 1e-15);
+        }
+        other => panic!("expected NULL math results, got {other:?}"),
+    }
+
+    let err = db
+        .execute("SELECT SQRT(-1)")
+        .expect_err("SQRT rejects negative input");
+    assert!(err.to_string().contains("negative"));
+
+    let err = db
+        .execute("SELECT MOD(1, 0)")
+        .expect_err("MOD rejects a zero divisor");
+    assert!(err.to_string().contains("zero"));
+
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}

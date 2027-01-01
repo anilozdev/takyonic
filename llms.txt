@@ -9,7 +9,7 @@ Takyonic workspace `1.2.0` is five crates plus `takyonic-bench` (`publish = fals
 - [README](https://github.com/anilozdev/takyonic/blob/main/README.md): Build, architecture, SQL compatibility, durability, and benchmarks.
 - [Changelog](https://github.com/anilozdev/takyonic/blob/main/CHANGELOG.md): Release history, including the unreleased notes.
 - [Agent and developer rules](https://github.com/anilozdev/takyonic/blob/main/AGENTS.md): Crate DAG, `unsafe` policy, and testing requirements.
-- [Roadmap](https://github.com/anilozdev/takyonic/blob/main/ROADMAP.md): Phase status from the core format through the wire protocol, including PostgreSQL `GREATEST`/`LEAST` and string functions (`CONCAT`, `REPLACE`, `LEFT`/`RIGHT`, `SPLIT_PART`).
+- [Roadmap](https://github.com/anilozdev/takyonic/blob/main/ROADMAP.md): Phase status from the core format through the wire protocol, including PostgreSQL `GREATEST`/`LEAST`, string functions (`CONCAT`, `REPLACE`, `LEFT`/`RIGHT`, `SPLIT_PART`), and mathematical functions (`MOD`, `SQRT`, `LN`, `LOG`, `PI`, trigonometric functions).
 
 ## Crate reference
 
